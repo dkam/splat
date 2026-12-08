@@ -397,7 +397,7 @@ GEM
     thruster (0.1.27-x86_64-linux)
     timeout (0.6.1)
     tsort (0.2.0)
-    tuber (0.7.0)
+    tuber (0.11.0)
     turbo-rails (2.0.23)
       actionpack (>= 7.1.0)
       railties (>= 7.1.0)
@@ -470,7 +470,7 @@ DEPENDENCIES
   stimulus-rails
   tailwindcss-rails
   thruster
-  tuber (~> 0.7)
+  tuber (~> 0.11)
   turbo-rails
   tzinfo-data
   web-console

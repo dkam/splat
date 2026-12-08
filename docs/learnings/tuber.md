@@ -130,3 +130,24 @@ that tube — recurring rollups included. Check what else shares the tube in
 splats `args` into `perform`. One class can be scheduled at several cadences
 with different args — give each entry its own `idp:` key, or they suppress each
 other.
+
+## The tuber gem: what each newer server or gem version changes for Splat
+
+- **`put_batch` needs a tuber server with `put-batch` (0.18+).** The gem reads
+  `max-put-batch` from `stats` and sends `put-batch` only when it's reported;
+  an older server gets one `put` per job, with the same results and errors.
+  `Ingest::Spool.replay` is the only caller, so on tuber 0.17 and earlier
+  nothing gets faster. Against 0.18.0-dev.1 on localhost, replaying 5000
+  spooled jobs took 100 `put-batch` commands instead of 5002 puts (604 ms vs
+  843 ms; reading and deleting the files is most of what's left).
+- **A put can raise `Errno::ETIMEDOUT`.** Gem 0.8 turned on TCP keepalive,
+  so a socket whose host vanished fails after about a minute. Commands that
+  are safe to repeat reconnect and are sent again. Puts and other
+  non-idempotent commands reconnect and then re-raise, so producers have to
+  count it as a connection error (`Ingest::Tuber::CONNECTION_ERRORS`), or
+  `Ingest::Spool.put` won't spool the job.
+- **Put options are validated (gem 0.10.1).** An `idp:`, `con:`, `grp:` or
+  `aft:` key must be at most 200 bytes of `A-Za-z0-9-+/;.$_()`, must not
+  start with `-`, and can't contain a colon. Anything else raises
+  `ArgumentError` before the put is sent. A new `config/schedule.yml` `idp:`
+  key has to follow these rules.

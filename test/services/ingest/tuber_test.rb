@@ -32,6 +32,24 @@ class Ingest::TuberTest < ActiveSupport::TestCase
     assert_equal({}, depths)
   end
 
+  test "put_batch puts each payload as JSON, with put's defaults, in one call to the tube" do
+    sent = []
+    tube = Object.new
+    tube.define_singleton_method(:put_batch) do |jobs|
+      sent << jobs
+      jobs.map { {status: "INSERTED"} }
+    end
+    producer = Struct.new(:tubes).new({Ingest::Tuber::EVENTS_TUBE => tube})
+
+    results = with_stub(Ingest::Tuber, :producer, -> { producer }) do
+      Ingest::Tuber.put_batch(Ingest::Tuber::EVENTS_TUBE, [{"a" => 1}, {"b" => 2}])
+    end
+
+    defaults = {ttr: Ingest::Tuber::DEFAULT_TTR, pri: Ingest::Tuber::DEFAULT_PRI, delay: 0}
+    assert_equal [[['{"a":1}', defaults], ['{"b":2}', defaults]]], sent
+    assert_equal 2, results.size
+  end
+
   test "with_producer rebuilds the connection once after tuber drops, then succeeds" do
     calls = 0
     fresh = Object.new

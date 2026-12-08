@@ -8,13 +8,13 @@ module Ingest
   #
   # One file per job, in storage/spool on the volume the web and worker
   # containers share; Ingest::SpoolReplayer, in the worker, puts them back in
-  # order once tuber answers. Bounded by SPLAT_SPOOL_MAX_MB (default 1024), so
-  # a long outage can't fill the disk the databases live on; 0 turns spooling
-  # off.
+  # order once tuber answers, in batches (REPLAY_BATCH). Bounded by
+  # SPLAT_SPOOL_MAX_MB (default 1024), so a long outage can't fill the disk the
+  # databases live on; 0 turns spooling off.
   #
-  # Replay is at least once: a worker that dies between tuber taking a job and
-  # the file going sends it again. Events are unique on event_id; a transaction
-  # or log could land twice.
+  # Replay is at least once: a worker that dies, or a socket that drops,
+  # between tuber taking a batch and its files going sends that batch again.
+  # Events are unique on event_id; a transaction or log could land twice.
   module Spool
     # No room: past the cap, or the disk refused the write.
     class Full < StandardError; end
@@ -28,6 +28,15 @@ module Ingest
     RECOUNT_INTERVAL = 10
 
     MUTEX = Mutex.new
+
+    # Replay reads the spool this many jobs (or about this many bytes) at a
+    # time, and puts each tube's share of them in one Tuber.put_batch: one
+    # round trip on a tuber with put-batch (0.18+), a put per job on an older
+    # one. The window also bounds what a socket dropping mid-batch can send
+    # twice: none of that batch's files are removed, so the next pass sends
+    # all of them, including any tuber already took.
+    REPLAY_BATCH = 100
+    REPLAY_BATCH_BYTES = 8.megabytes
 
     class << self
       attr_writer :dir, :max_bytes
@@ -50,21 +59,15 @@ module Ingest
         :spooled
       end
 
-      # Puts every spooled job back, oldest first, removing each once tuber has
-      # it. Stops at the first sign tuber has gone again. Returns how many went.
+      # Puts every spooled job back, oldest first within each tube, removing
+      # each once tuber has it. Stops at the first sign tuber has gone again.
+      # Returns how many went.
       def replay
         replayed = 0
-        files.each do |path|
-          job = JSON.parse(File.binread(path))
-          Tuber.put(job.fetch("tube"), job.fetch("payload"))
-          remove(path)
-          replayed += 1
-        rescue Errno::ENOENT
-          next
-        rescue ::Tuber::JobTooBigError, JSON::ParserError, KeyError => e
-          # Refused every time it's tried, so kept it would hold up the rest.
-          Rails.logger.warn("[Spool] dropped #{path.basename}: #{e.class} #{e.message}")
-          remove(path)
+        each_window do |paths|
+          read(paths).group_by { it[:tube] }.each do |tube, jobs|
+            replayed += replay_batch(tube, jobs)
+          end
         end
         replayed
       rescue *Tuber::CONNECTION_ERRORS
@@ -101,6 +104,81 @@ module Ingest
       end
 
       def files = dir.glob("*#{SUFFIX}").sort
+
+      # Yields the spool's files, oldest first, REPLAY_BATCH at a time and no
+      # more than REPLAY_BATCH_BYTES, unless one file is bigger on its own.
+      def each_window
+        window = []
+        bytes = 0
+        files.each do |path|
+          size = File.size?(path) or next
+          if window.any? && (window.size >= REPLAY_BATCH || bytes + size > REPLAY_BATCH_BYTES)
+            yield window
+            window = []
+            bytes = 0
+          end
+          window << path
+          bytes += size
+        end
+        yield window if window.any?
+      end
+
+      # The jobs in +paths+, as {path:, tube:, payload:}. A file that can't be
+      # read as a job is dropped: it would fail every pass.
+      def read(paths)
+        paths.filter_map do |path|
+          job = JSON.parse(File.binread(path))
+          {path: path, tube: job.fetch("tube"), payload: job.fetch("payload")}
+        rescue Errno::ENOENT
+          nil
+        rescue JSON::ParserError, KeyError => e
+          drop(path, e)
+          nil
+        end
+      end
+
+      # Puts +jobs+ back on +tube+ in one put_batch, removing each file tuber
+      # took. Returns how many it took.
+      def replay_batch(tube, jobs)
+        Tuber.put_batch(tube, jobs.map { it[:payload] })
+        jobs.each { remove(it[:path]) }
+        jobs.size
+      rescue ::Tuber::JobTooBigError => e
+        # Usually refused by the gem before any job was sent; a tuber that
+        # doesn't report its max-job-size refuses it partway instead. Either
+        # way, the jobs after the ones it took go one at a time, so the big
+        # one can be dropped and the rest kept.
+        taken = settle(jobs, e)
+        taken + jobs.drop(taken).sum { replay_one(it) }
+      rescue ::Tuber::UnexpectedResponse => e
+        # Out of memory or storage: tuber is up but full, so stop here and
+        # leave the rest for a later pass.
+        settle(jobs, e)
+        raise
+      end
+
+      def replay_one(job)
+        Tuber.put(job[:tube], job[:payload])
+        remove(job[:path])
+        1
+      rescue ::Tuber::JobTooBigError => e
+        drop(job[:path], e)
+        0
+      end
+
+      # Removes the files of the jobs tuber took before refusing one, and
+      # returns how many that was.
+      def settle(jobs, error)
+        taken = error.inserted&.size.to_i
+        jobs.first(taken).each { remove(it[:path]) }
+        taken
+      end
+
+      # Refused every time it's tried, so kept it would hold up the rest.
+      def drop(path, error)
+        Rails.logger.warn("[Spool] dropped #{path.basename}: #{error.class} #{error.message}")
+        remove(path)
+      end
 
       def remove(path)
         File.delete(path)

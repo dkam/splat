@@ -13,6 +13,21 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
 ## Unreleased
 
+### Changed
+
+- tuber gem 0.11.0 (from 0.7.0), for 0.10.1's security fix: `put` checks its
+  options before sending them, so a key holding a CRLF can't run commands on
+  the connection. None of Splat's keys come from user input.
+- Spool replay sends jobs back with `put_batch`, a batch per tube for every
+  100 spooled jobs (or 8 MB). Against a tuber with `put-batch` (0.18+) that's
+  one round trip per batch. Older tubers get a put per job, as before.
+
+### Fixed
+
+- A put on a connection whose tuber host vanished raised `Errno::ETIMEDOUT`.
+  The gem's TCP keepalive (on since 0.8) produces this error, and Splat didn't
+  count it as a connection error, so the job was dropped instead of spooled.
+
 ## 1.29.5 — 2026-11-23
 
 The image carries an SBOM: an SPDX list of every Debian package and gem in it,

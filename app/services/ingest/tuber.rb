@@ -31,9 +31,15 @@ module Ingest
     # NotConnected when tuber stays down — at which point the cached connection
     # is holding a closed socket that never heals on its own. Consumers (TubeConsumer) and the
     # producer helper below both key off this list to rebuild the connection.
+    #
+    # ETIMEDOUT is how a socket fails when tuber's host vanished without
+    # closing it: the gem's TCP keepalive (on by default since 0.8) gives up
+    # on it after about a minute. A put on that socket re-raises it after
+    # reconnecting, like any other socket error on a put. (IO::TimeoutError,
+    # from a read_timeout, is an IOError.)
     CONNECTION_ERRORS = [
       ::Tuber::NotConnected, Errno::ECONNREFUSED, Errno::ECONNRESET,
-      Errno::EPIPE, EOFError, IOError, SocketError
+      Errno::EPIPE, Errno::ETIMEDOUT, EOFError, IOError, SocketError
     ].freeze
 
     class << self
@@ -84,6 +90,22 @@ module Ingest
         opts[:idp] = idp unless idp.nil?
         with_producer do |conn|
           conn.tubes[tube_name].put(JSON.generate(payload), **opts)
+        end
+      end
+
+      # Many jobs onto one tube, in order, with the defaults #put uses. A tuber
+      # with put-batch (0.18+) takes up to 1000 of them in one round trip; an
+      # older one gets a put per job from the gem, as #put would send them.
+      #
+      # The first job tuber refuses stops the call and raises what #put would,
+      # with #inserted holding the results of the jobs before it. A body over
+      # tuber's max-job-size raises JobTooBigError before any job is sent. A
+      # dropped socket raises without saying which jobs got in.
+      def put_batch(tube_name, payloads)
+        opts = {ttr: DEFAULT_TTR, pri: DEFAULT_PRI, delay: 0}
+        jobs = payloads.map { [JSON.generate(it), opts] }
+        with_producer do |conn|
+          conn.tubes[tube_name].put_batch(jobs)
         end
       end
 
