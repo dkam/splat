@@ -11,7 +11,12 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
-## Unreleased
+## 1.30.0 — 2026-12-08
+
+Tuber 0.18 and the tuber gem 0.11. The gem fixes a put-option injection, which
+Splat wasn't open to. The server adds `put-batch`, so when tuber comes back
+after an outage, the jobs spooled while it was down go back a batch at a time.
+Before upgrading from tuber 0.16 or older, see the first item below.
 
 ### Changed
 
