@@ -260,7 +260,7 @@ services:
   # older tuber, add one running bin/scheduler — see "Recurring jobs" below.
 
   tuber:
-    image: ghcr.io/tuberq/tuber:latest
+    image: ghcr.io/tuberq/tuber:0.18   # the minor tag: 0.18's patch releases, not 0.19
     # The image entrypoint is the bare `tuber` binary; it needs a subcommand.
     # --migrate-wal upgrades an older binlog format in place on start.
     command: server --migrate-wal
@@ -437,7 +437,7 @@ Splat doesn't write incoming events to SQLite on the request path. The ingest en
 
 [Tuber](https://github.com/tuberq/tuber) is a single Rust binary — a Beanstalkd rewrite — that keeps job *metadata* in RAM with a write-ahead log for durability, and offloads larger job *bodies* to disk (a TOAST-style scheme), so memory stays bounded by job *count* rather than payload size. That gives Splat a durable, RAM-speed ingest buffer with no extra database to tune. See the [Tuber project](https://github.com/tuberq/tuber) for the server.
 
-**When Tuber is down**, the web service keeps what it can't enqueue on disk, in `storage/spool/`, and still answers `200`: SDKs drop an envelope after a `5xx` rather than sending it again, so answering `503` would lose it. The ingest worker puts the spooled jobs back on their tubes, oldest first, once Tuber answers again. The spool is capped at 1 GB (`SPLAT_SPOOL_MAX_MB`) so a long outage can't fill the disk the databases share; past the cap, ingest answers `503`. While anything is spooled, `/_health` reports `degraded` with the count, and `get_status` shows it. A job can arrive twice if the worker dies mid-replay — harmless for events, which are unique on `event_id`.
+**When Tuber is down**, the web service keeps what it can't enqueue on disk, in `storage/spool/`, and still answers `200`: SDKs drop an envelope after a `5xx` rather than sending it again, so answering `503` would lose it. The ingest worker puts the spooled jobs back on their tubes, oldest first, once Tuber answers again: on Tuber 0.18 and later in batches of up to 100, one round trip each. The spool is capped at 1 GB (`SPLAT_SPOOL_MAX_MB`) so a long outage can't fill the disk the databases share; past the cap, ingest answers `503`. While anything is spooled, `/_health` reports `degraded` with the count, and `get_status` shows it. A job can arrive twice if the worker dies or the connection drops mid-replay — harmless for events, which are unique on `event_id`.
 
 #### Endpoint Impact Ranking
 

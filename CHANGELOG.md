@@ -15,6 +15,11 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
 ### Changed
 
+- `compose.yml` runs tuber 0.18 (`ghcr.io/tuberq/tuber:0.18`, was `:latest`),
+  the first with `put-batch`. The minor tag takes 0.18's patch releases; a
+  newer tuber comes with a Splat release, so a pull can't bring a WAL format
+  change unannounced. From 0.17 nothing needs doing. From 0.16 or older, start
+  tuber once with `--migrate-wal`, as 0.17 asked.
 - tuber gem 0.11.0 (from 0.7.0), for 0.10.1's security fix: `put` checks its
   options before sending them, so a key holding a CRLF can't run commands on
   the connection. None of Splat's keys come from user input.
