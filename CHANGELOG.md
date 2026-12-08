@@ -11,6 +11,27 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## Unreleased
+
+### Dependencies
+
+Four gems, for the advisories that failed bundler-audit on 1.30.0:
+
+- websocket-driver 0.9.2 (from 0.8.2), which ActionCable serves live updates
+  with. One advisory is critical: a crafted client message could corrupt
+  messages or crash the connection (GHSA-pf93-24xc-xgxc). Three more let a
+  client make it buffer without limit. 0.9 turns off the draft-75/76
+  protocols, which no browser uses.
+- puma 8.0.5 (from 8.0.2), for nine advisories. Five apply here: slow or
+  stalled clients holding a worker thread or connection open, a graceful
+  shutdown that waits forever on a trickled body, and the accept loop
+  spinning when out of file descriptors. The other four are in puma's own TLS
+  and on JRuby; Thruster sits in front, and Puma serves plain HTTP.
+- rack 3.2.9 (from 3.2.8), for three in the multipart parser: CPU exhaustion
+  from a crafted body (high), CRLF kept in parsed parameter names, and a
+  boundary found by substring match.
+- msgpack 1.8.7 (from 1.8.5). Its advisory is in the JRuby decoder only.
+
 ## 1.30.0 — 2026-12-08
 
 Tuber 0.18 and the tuber gem 0.11. The gem fixes a put-option injection, which
