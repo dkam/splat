@@ -11,11 +11,11 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
-## Unreleased
+## 1.30.1 — 2026-12-08
 
-### Dependencies
-
-Four gems, for the advisories that failed bundler-audit on 1.30.0:
+Four gems, for the advisories that failed bundler-audit on 1.30.0. The worst is
+a critical one in websocket-driver, which ActionCable serves live updates with.
+Same code otherwise.
 
 - websocket-driver 0.9.2 (from 0.8.2), which ActionCable serves live updates
   with. One advisory is critical: a crafted client message could corrupt
