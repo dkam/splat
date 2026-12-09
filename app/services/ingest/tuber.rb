@@ -97,16 +97,32 @@ module Ingest
       # with put-batch (0.18+) takes up to 1000 of them in one round trip; an
       # older one gets a put per job from the gem, as #put would send them.
       #
-      # The first job tuber refuses stops the call and raises what #put would,
-      # with #inserted holding the results of the jobs before it. A body over
-      # tuber's max-job-size raises JobTooBigError before any job is sent. A
-      # dropped socket raises without saying which jobs got in.
+      # The first job tuber refuses stops the call and raises what #put would.
+      # A body over tuber's max-job-size raises JobTooBigError before any job
+      # is sent. A dropped socket is ridden out by #with_producer, which
+      # resends only the jobs that didn't get in: the gem's
+      # ::Tuber::PutBatchFailure says how many did. The put-batch whose reply
+      # was lost is in doubt and goes again with the rest, so a job can go in
+      # twice, but none is lost.
+      #
+      # Whatever it raises is a ::Tuber::PutBatchFailure whose #inserted holds
+      # the results of every job of the call that got in, resent ones included.
       def put_batch(tube_name, payloads)
         opts = {ttr: DEFAULT_TTR, pri: DEFAULT_PRI, delay: 0}
         jobs = payloads.map { [JSON.generate(it), opts] }
+        results = []
         with_producer do |conn|
-          conn.tubes[tube_name].put_batch(jobs)
+          results.concat(conn.tubes[tube_name].put_batch(jobs.drop(results.size)))
+        rescue ::Tuber::PutBatchFailure => e
+          results.concat(e.inserted)
+          raise
         end
+        results
+      rescue *CONNECTION_ERRORS, ::Tuber::PutBatchFailure => e
+        # The gem's #inserted covers only the attempt that raised, and an error
+        # it didn't tag (a rebuilt producer that couldn't connect) sent nothing.
+        ::Tuber::PutBatchFailure.tag(e, results.to_a.dup, e.is_a?(::Tuber::PutBatchFailure) ? e.in_doubt : 0)
+        raise
       end
 
       # Consumers WATCH tubes; producers USE them. Keeping the consumer on its

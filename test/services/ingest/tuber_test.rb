@@ -50,6 +50,52 @@ class Ingest::TuberTest < ActiveSupport::TestCase
     assert_equal 2, results.size
   end
 
+  # The first put_batch puts one job, then the socket drops as the gem reports
+  # it: one job in, the next in doubt.
+  test "put_batch resends only the jobs that didn't get in after tuber drops" do
+    sent = []
+    tube = Object.new
+    tube.define_singleton_method(:put_batch) do |jobs|
+      sent << jobs.map(&:first)
+      results = jobs.map { {status: "INSERTED"} }
+      raise ::Tuber::PutBatchFailure.tag(EOFError.new("end of file reached"), results.first(1), 1) if sent.size == 1
+      results
+    end
+    producer = Struct.new(:tubes).new({Ingest::Tuber::EVENTS_TUBE => tube})
+
+    results = with_stub(Ingest::Tuber, :producer, -> { producer }) do
+      with_stub(Ingest::Tuber, :reset_producer!, -> {}) do
+        Ingest::Tuber.put_batch(Ingest::Tuber::EVENTS_TUBE, [{"a" => 1}, {"b" => 2}, {"c" => 3}])
+      end
+    end
+
+    assert_equal [%w[{"a":1} {"b":2} {"c":3}], %w[{"b":2} {"c":3}]], sent,
+      "the job in doubt goes again with the unsent one; the one that got in doesn't"
+    assert_equal 3, results.size
+  end
+
+  # Spool.replay removes the files of the jobs that got in, so it needs every
+  # attempt's, not only the last.
+  test "put_batch that loses tuber twice raises with every job of the call that got in" do
+    tube = Object.new
+    tube.define_singleton_method(:put_batch) do |_jobs|
+      raise ::Tuber::PutBatchFailure.tag(EOFError.new("end of file reached"), [{status: "INSERTED"}], 1)
+    end
+    producer = Struct.new(:tubes).new({Ingest::Tuber::EVENTS_TUBE => tube})
+
+    error = assert_raises(EOFError) do
+      with_stub(Ingest::Tuber, :producer, -> { producer }) do
+        with_stub(Ingest::Tuber, :reset_producer!, -> {}) do
+          Ingest::Tuber.put_batch(Ingest::Tuber::EVENTS_TUBE, [{"a" => 1}, {"b" => 2}, {"c" => 3}])
+        end
+      end
+    end
+
+    assert_kind_of ::Tuber::PutBatchFailure, error
+    assert_equal 2, error.inserted.size, "one from each attempt"
+    assert_equal 1, error.in_doubt
+  end
+
   test "with_producer rebuilds the connection once after tuber drops, then succeeds" do
     calls = 0
     fresh = Object.new

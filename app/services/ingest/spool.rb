@@ -32,9 +32,9 @@ module Ingest
     # Replay reads the spool this many jobs (or about this many bytes) at a
     # time, and puts each tube's share of them in one Tuber.put_batch: one
     # round trip on a tuber with put-batch (0.18+), a put per job on an older
-    # one. The window also bounds what a socket dropping mid-batch can send
-    # twice: none of that batch's files are removed, so the next pass sends
-    # all of them, including any tuber already took.
+    # one. A socket dropping mid-batch removes the files of the jobs tuber
+    # took, and keeps the rest for the next pass, the ones whose put-batch lost
+    # its reply included: those, at most a window's worth, can go in twice.
     REPLAY_BATCH = 100
     REPLAY_BATCH_BYTES = 8.megabytes
 
@@ -150,9 +150,11 @@ module Ingest
         # one can be dropped and the rest kept.
         taken = settle(jobs, e)
         taken + jobs.drop(taken).sum { replay_one(it) }
-      rescue ::Tuber::UnexpectedResponse => e
-        # Out of memory or storage: tuber is up but full, so stop here and
-        # leave the rest for a later pass.
+      rescue ::Tuber::PutBatchFailure => e
+        # Out of memory or storage (tuber is up but full), or a connection the
+        # producer couldn't ride out: stop here, and leave the rest for a later
+        # pass. The jobs whose put-batch lost its reply keep their files too, so
+        # they go again rather than risk being lost.
         settle(jobs, e)
         raise
       end

@@ -154,6 +154,15 @@ class Ingest::SpoolTest < ActiveSupport::TestCase
     assert_equal 2, Ingest::Spool.stats[:jobs]
   end
 
+  test "removes the jobs tuber took before the socket dropped, and keeps the rest, in doubt or unsent" do
+    with_tuber_down { 3.times { Ingest::Spool.put("splat.events", {"n" => it}) } }
+
+    dropped = ::Tuber::PutBatchFailure.tag(EOFError.new("end of file reached"), [{status: "INSERTED", id: "1"}], 1)
+    with_stub(Ingest::Tuber, :put_batch, ->(*) { raise dropped }) { Ingest::Spool.replay }
+
+    assert_equal 2, Ingest::Spool.stats[:jobs]
+  end
+
   test "drops a spooled file that isn't a job, and carries on" do
     with_tuber_down { Ingest::Spool.put("splat.events", {"n" => 1}) }
     File.binwrite(Ingest::Spool.dir.join("00000000T000000000000-bad.job"), "not json")

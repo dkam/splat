@@ -11,6 +11,17 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## Unreleased
+
+### Fixed
+
+- A tuber connection that drops partway through a `put_batch` no longer
+  sends again the jobs that already got in. The producer resends only the
+  rest, the ones whose reply was lost included, so at most one put-batch
+  command's worth can go in twice and none is lost. Spool replay removes the
+  files of the jobs tuber took before the drop, where before it kept the
+  whole window for the next pass.
+
 ## 1.30.2 — 2026-12-09
 
 Tuber 0.19 and the tuber gem 0.13.0 (from 0.11.0). Same code otherwise.
