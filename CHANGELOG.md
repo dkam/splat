@@ -13,6 +13,15 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
 ## Unreleased
 
+### Changed
+
+- The tuber gem 0.15.0 (from 0.13.0). Nothing Splat calls needs a newer
+  tuber than the 0.19 in `compose.yml`. From tuber 0.20 the gem takes a
+  reserved job's stats from its reserve, so releasing or burying a failed
+  job no longer sends a `stats-job` first; against 0.19 it asks once per
+  connection and goes on as before. 0.15 can set a `con:` key's limit and
+  interval in the server (tuber 0.22's `con-set`), which Splat doesn't use.
+
 ### Fixed
 
 - A tuber connection that drops partway through a `put_batch` no longer
