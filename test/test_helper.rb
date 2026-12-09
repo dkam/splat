@@ -115,6 +115,43 @@ module ActiveSupport
       owner.singleton_class.define_method(name, original)
     end
 
+    # The tuber client a consumer holds while it works a batch, as far as the
+    # batch uses it: a delete-batch for the jobs it's done with, and touch-all
+    # for the heartbeat. Records both. With +touch_error+ every touch-all
+    # raises it, after counting.
+    class FakeTuberClient
+      attr_reader :delete_batches, :touches
+
+      def initialize(touch_error: nil)
+        @delete_batches = []
+        @touches = 0
+        @touch_error = touch_error
+      end
+
+      def connection = self
+      def jobs = self
+
+      def delete_batch(ids)
+        @delete_batches << ids
+        {deleted: ids.size, not_found: 0}
+      end
+
+      def deleted_ids = @delete_batches.flatten
+
+      def touch_all
+        @touches += 1
+        raise @touch_error if @touch_error
+        0
+      end
+    end
+
+    # Gives +consumer+ a FakeTuberClient, as connecting would give it a real
+    # one, so process_batch can settle its jobs. Returns the fake.
+    def attach_fake_tuber(consumer, client = FakeTuberClient.new)
+      consumer.instance_variable_set(:@client, client)
+      client
+    end
+
     # Sentry as production runs it, tracing every request, for the length of
     # the block. sentry-rails puts its around_action on controllers only when
     # Sentry is up at boot, which it never is in tests, so it goes on the

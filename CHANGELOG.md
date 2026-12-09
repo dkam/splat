@@ -21,6 +21,17 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
   job no longer sends a `stats-job` first; against 0.19 it asks once per
   connection and goes on as before. 0.15 can set a `con:` key's limit and
   interval in the server (tuber 0.22's `con-set`), which Splat doesn't use.
+- The event, transaction, log, check-in and forward consumers delete a
+  batch's finished jobs with one `delete-batch`, where they sent a `delete`
+  per job: a hundred round trips to tuber for a full batch, now one. A job
+  to retry is released or buried as before. The maintenance and Active Job
+  consumers still delete each job as it finishes, so a maintenance job gives
+  up its `con:` slot and idempotency key the moment it's done.
+- The heartbeat that keeps a slow batch's reservations sends one
+  `touch-all` per beat, where it sent a `touch` per job.
+- Retrying a failed job reads its release count from the stats tuber sent
+  with it, from tuber 0.20, rather than asking with `stats-job`. Against 0.19
+  it asks, as before. All three work with the tuber 0.19 in `compose.yml`.
 
 ### Fixed
 

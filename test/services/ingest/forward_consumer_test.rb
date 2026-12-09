@@ -3,17 +3,18 @@
 require "test_helper"
 
 class Ingest::ForwardConsumerTest < ActiveSupport::TestCase
-  # Minimal stand-in for a tuber-gem job. process_batch only needs #body plus
-  # the finalize verbs; we record which one was called.
+  # Minimal stand-in for a tuber-gem job. process_batch needs #body, and
+  # finalize deletes it by #id; a bury or a release is recorded. No #delete:
+  # a finished job goes in a delete-batch, never one at a time.
   class FakeJob
-    attr_reader :body, :finalized
+    attr_reader :id, :body, :finalized
 
-    def initialize(body)
+    def initialize(body, id: 7)
+      @id = id
       @body = body
       @finalized = nil
     end
 
-    def delete = @finalized = :delete
     def bury = @finalized = :bury
     def release(**) = @finalized = :release
   end
@@ -21,6 +22,7 @@ class Ingest::ForwardConsumerTest < ActiveSupport::TestCase
   setup do
     @project = projects(:one)
     @consumer = Ingest::ForwardConsumer.new
+    @tuber = attach_fake_tuber(@consumer)
   end
 
   test "delivers to each DSN and deletes the job" do
@@ -37,7 +39,8 @@ class Ingest::ForwardConsumerTest < ActiveSupport::TestCase
     assert_equal ["https://k@a.example/1", "https://k@b.example/2"], calls.map { |c| c[:dsn] }
     assert_equal "raw-envelope", calls.first[:raw_body]
     assert_equal @project.id, calls.first[:project].id
-    assert_equal :delete, job.finalized
+    assert_equal [job.id], @tuber.deleted_ids
+    assert_nil job.finalized
   end
 
   test "drops (deletes) a job for a missing project without delivering" do
@@ -50,7 +53,8 @@ class Ingest::ForwardConsumerTest < ActiveSupport::TestCase
     calls = capture_deliveries { @consumer.send(:process_batch, [job]) }
 
     assert_empty calls
-    assert_equal :delete, job.finalized
+    assert_equal [job.id], @tuber.deleted_ids
+    assert_nil job.finalized
   end
 
   test "deletes a malformed job rather than cycling it forever" do
@@ -58,7 +62,8 @@ class Ingest::ForwardConsumerTest < ActiveSupport::TestCase
 
     capture_deliveries { @consumer.send(:process_batch, [job]) }
 
-    assert_equal :delete, job.finalized
+    assert_equal [job.id], @tuber.deleted_ids
+    assert_nil job.finalized
   end
 
   private

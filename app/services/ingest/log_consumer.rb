@@ -42,7 +42,7 @@ module Ingest
         [job, :retry]
       end
 
-      outcomes.each { |job, outcome| safe_finalize(job, outcome) }
+      finalize(outcomes)
     end
 
     # Feed the filter-dropdown facets from the batch's distinct values. Cosmetic,

@@ -149,15 +149,18 @@ class SdkEnvelopesTest < ActionDispatch::IntegrationTest
   # Through the consumer itself, which also builds the span tree and retries
   # a job that raises.
   def ingest_transactions(sdk)
-    job = Struct.new(:body, :outcome) do
-      def delete = self.outcome = :done
+    job = Struct.new(:id, :body, :outcome) do
       def release(**) = self.outcome = :retried
+      def reserve_stats = nil
       def stats = Struct.new(:releases).new(0)
     end
-    jobs = queued(sdk, "transaction", Ingest::Tuber::TRANSACTIONS_TUBE).map { job.new(JSON.generate(it)) }
-    Ingest::TransactionConsumer.new.send(:process_batch, jobs)
+    jobs = queued(sdk, "transaction", Ingest::Tuber::TRANSACTIONS_TUBE)
+      .each.with_index(1).map { |payload, id| job.new(id, JSON.generate(payload)) }
+    consumer = Ingest::TransactionConsumer.new
+    tuber = attach_fake_tuber(consumer)
+    consumer.send(:process_batch, jobs)
 
-    assert_equal [:done], jobs.map(&:outcome).uniq, "The consumer failed a job; log/test.log says why"
+    assert_equal jobs.map(&:id), tuber.deleted_ids, "The consumer failed a job; log/test.log says why"
     Transaction.where(project: @project).to_a
   end
 

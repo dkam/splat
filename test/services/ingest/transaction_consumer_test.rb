@@ -4,9 +4,10 @@ class Ingest::TransactionConsumerTest < ActiveSupport::TestCase
   setup do
     @project = projects(:one)
     @consumer = Ingest::TransactionConsumer.new
+    @tuber = attach_fake_tuber(@consumer)
   end
 
-  # Stub beanstalkd job: process_batch reads .body and calls .delete on :ok.
+  # Stub tuber job: process_batch reads .body, and finalize deletes it by .id.
   def job_for(transaction_id:, spans:, environment: nil, name: "ProductsController#show", op: "http.server")
     payload = {
       "transaction" => name,
@@ -17,7 +18,8 @@ class Ingest::TransactionConsumerTest < ActiveSupport::TestCase
     }
     payload["environment"] = environment if environment
     body = {"project_id" => @project.id, "transaction_id" => transaction_id, "payload" => payload}.to_json
-    Struct.new(:body) { def delete = nil }.new(body)
+    @job_ids = (@job_ids || 0) + 1
+    Struct.new(:id, :body).new(@job_ids, body)
   end
 
   def sample_spans(n = 3)

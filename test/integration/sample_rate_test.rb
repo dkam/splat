@@ -85,13 +85,16 @@ class SampleRateTest < ActionDispatch::IntegrationTest
       assert_response :success
     end
 
-    job = Struct.new(:body, :outcome) do
-      def delete = self.outcome = :done
+    job = Struct.new(:id, :body, :outcome) do
       def release(**) = self.outcome = :retried
+      def reserve_stats = nil
       def stats = Struct.new(:releases).new(0)
     end
-    queued = jobs.map { job.new(it) }
-    Ingest::TransactionConsumer.new.send(:process_batch, queued)
-    assert_equal [:done], queued.map(&:outcome)
+    queued = jobs.each.with_index(1).map { |body, id| job.new(id, body) }
+    consumer = Ingest::TransactionConsumer.new
+    tuber = attach_fake_tuber(consumer)
+    consumer.send(:process_batch, queued)
+    assert_equal [1], tuber.deleted_ids, "the transaction's job is processed and deleted"
+    assert_equal [nil], queued.map(&:outcome), "and not retried"
   end
 end

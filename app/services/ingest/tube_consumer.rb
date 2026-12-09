@@ -3,7 +3,8 @@
 module Ingest
   # Common loop + shutdown plumbing for any tuber consumer. Subclasses
   # implement #process_batch(jobs); the base handles reserve_batch, the timeout
-  # case, and the stop flag.
+  # case, and the stop flag. A subclass that settles its jobs once the batch
+  # is done hands them to #finalize, which deletes them in one delete-batch.
   class TubeConsumer
     DEFAULT_BATCH_SIZE = 100
     RETRY_DELAY = 5
@@ -98,7 +99,7 @@ module Ingest
 
       unless jobs.empty?
         t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        keeping_alive(jobs) { process_batch(jobs) }
+        keeping_alive { process_batch(jobs) }
         ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0) * 1000).round
         Rails.logger.info "[#{self.class.name}] processed #{jobs.size} in #{ms}ms"
         @cache_boost&.processed(jobs.size, ms)
@@ -107,30 +108,27 @@ module Ingest
       @cache_boost&.report_if_due
     end
 
-    # Run the block with a heartbeat touching `jobs`, so a batch slower than its
-    # TTR keeps the reservations it's still working on (see TOUCH_INTERVAL).
+    # Run the block with a heartbeat that keeps this consumer's reservations,
+    # so a batch slower than its TTR keeps the jobs it's still working on (see
+    # TOUCH_INTERVAL).
+    #
+    # Each beat is one touch-all (tuber 0.12+), which touches every job this
+    # connection holds: the batch, less the jobs already settled. It was a
+    # touch per job, a hundred for a full batch, and a job already deleted
+    # answered each one with an error.
     #
     # The heartbeat shares this consumer's connection deliberately: a
-    # reservation belongs to the connection that made it, so a touch from any
-    # other socket is NOT_FOUND. The gem serialises commands on that
-    # connection's mutex, and nothing reserves while a batch is in flight, so
-    # the touch only ever contends with this batch's own deletes.
-    def keeping_alive(jobs)
+    # reservation belongs to the connection that made it, and touch-all
+    # touches that connection's. The gem serialises commands on its mutex, and
+    # nothing reserves while a batch is in flight, so the touch only ever
+    # contends with this batch's own deletes.
+    def keeping_alive
       # A queue rather than a flag + sleep: pop(timeout:) waits the full
       # interval but wakes the instant the batch finishes, so `ensure` never
       # blocks waiting for a nap to end.
       finished = Queue.new
       heartbeat = Thread.new do
-        until finished.pop(timeout: touch_interval)
-          jobs.each do |job|
-            job.touch
-          rescue
-            # Already deleted, expired, or never reserved — nothing left to keep
-            # alive. process_batch owns what happens to the job itself; a failed
-            # touch is only ever a lost cause, never a new problem.
-            nil
-          end
-        end
+        touch_held until finished.pop(timeout: touch_interval)
       end
       yield
     ensure
@@ -146,6 +144,16 @@ module Ingest
     def touch_interval = TOUCH_INTERVAL
 
     private
+
+    def touch_held
+      @client.jobs.touch_all
+    rescue
+      # A dropped connection: the run loop reconnects once the batch is done,
+      # and its jobs go back to the tube after their TTR, as they would have.
+      # process_batch owns what happens to the jobs; a failed touch is only
+      # ever a lost cause, never a new problem.
+      nil
+    end
 
     # The database this consumer writes, whose page cache it grows during a
     # backlog (see CacheBoost). nil leaves every cache at its configured size.
@@ -240,6 +248,26 @@ module Ingest
       body["class"].constantize.new.perform(*(body["args"] || []))
     end
 
+    # Settles a processed batch, given [job, :ok | :retry] pairs: one
+    # delete-batch for the jobs that are done, then a release or a bury for
+    # each one to retry.
+    def finalize(outcomes)
+      done, failed = outcomes.partition { |_job, outcome| outcome == :ok }
+      delete_all(done.map(&:first))
+      failed.each { |job, outcome| safe_finalize(job, outcome) }
+    end
+
+    # One delete-batch (tuber 0.2.4+) where a delete per job cost a round trip
+    # each, a hundred for a full batch; the gem splits a call longer than the
+    # server's max-delete-batch. A job that's already gone, its TTR run out
+    # while the batch worked, comes back counted as not found rather than
+    # raised, and is left alone as before. A dropped connection
+    # raises to the run loop, which reconnects; the jobs not deleted come
+    # back after their TTR, as they did when a single delete failed.
+    def delete_all(jobs)
+      @client.connection.delete_batch(jobs.map(&:id)) unless jobs.empty?
+    end
+
     def safe_finalize(job, outcome)
       case outcome
       when :ok then job.delete
@@ -251,7 +279,10 @@ module Ingest
 
     def bury_or_release(job)
       releases = begin
-        job.stats.releases.to_i
+        # From tuber 0.20 a job comes with its stats (the gem asks with
+        # reserve-meta), so this needs no stats-job. From an older tuber
+        # reserve_stats is nil, and it asks.
+        (job.reserve_stats || job.stats).releases.to_i
       rescue
         0
       end

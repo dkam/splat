@@ -4,11 +4,13 @@ class Ingest::CheckInConsumerTest < ActiveSupport::TestCase
   setup do
     @project = projects(:one)
     @consumer = Ingest::CheckInConsumer.new
+    @tuber = attach_fake_tuber(@consumer)
   end
 
-  # Stub beanstalkd job: process_batch reads .body and calls .delete on :ok.
+  # Stub tuber job: process_batch reads .body, and finalize deletes it by .id.
   def job_with(body)
-    Struct.new(:body) { def delete = nil }.new(body.to_json)
+    @job_ids = (@job_ids || 0) + 1
+    Struct.new(:id, :body).new(@job_ids, body.to_json)
   end
 
   test "records a check-in body as a Monitor upsert" do
@@ -25,6 +27,7 @@ class Ingest::CheckInConsumerTest < ActiveSupport::TestCase
       @consumer.send(:process_batch, [job])
     end
     assert_equal "ok", CronMonitor.find_by!(project: @project, slug: "meili-flush").last_status
+    assert_equal [job.id], @tuber.deleted_ids
   end
 
   test "dispatches scheduler bodies by class name" do

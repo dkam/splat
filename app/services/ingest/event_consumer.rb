@@ -34,7 +34,7 @@ module Ingest
         outcomes << [job, :retry]
       end
 
-      outcomes.each { |job, outcome| safe_finalize(job, outcome) }
+      finalize(outcomes)
     end
   end
 end

@@ -71,7 +71,7 @@ module Ingest
         outcomes << [job, :retry]
       end
 
-      outcomes.each { |job, outcome| safe_finalize(job, outcome) }
+      finalize(outcomes)
     end
 
     # Feed the endpoint page's environment dropdown and its web/jobs split. Not

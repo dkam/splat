@@ -34,23 +34,6 @@ class Ingest::TubeConsumerTest < ActiveSupport::TestCase
     def interruptible_sleep(_seconds) = (@waits += 1)
   end
 
-  # Counts touches instead of talking to tuber. #touch on a job that's been
-  # deleted (or whose reservation lapsed) raises, exactly as the tuber gem's
-  # with_reserved does — the heartbeat must shrug that off.
-  class FakeJob
-    attr_reader :touches
-
-    def initialize(dead: false)
-      @touches = 0
-      @dead = dead
-    end
-
-    def touch
-      raise ::Tuber::JobNotReserved, "not reserved" if @dead
-      @touches += 1
-    end
-  end
-
   # Heartbeats on a millisecond interval so a "slow" batch is milliseconds
   # rather than minutes. Overrides the method, not the constant — Ruby resolves
   # TOUCH_INTERVAL lexically, so redefining it here would change nothing.
@@ -71,24 +54,24 @@ class Ingest::TubeConsumerTest < ActiveSupport::TestCase
     # The bug this exists to prevent: StorageStatsJob ran ~40 minutes against a
     # 120s TTR, so tuber handed its job to someone else mid-run and the worker
     # re-ran it forever, starving the tube retention lives on.
-    job = FakeJob.new
     consumer = FastTouchConsumer.new { sleep 0.05 }
+    tuber = attach_fake_tuber(consumer)
 
-    consumer.send(:keeping_alive, [job]) { sleep 0.05 }
+    consumer.send(:keeping_alive) { sleep 0.05 }
 
-    assert_operator job.touches, :>, 0, "a slow batch must touch its jobs to hold the reservation"
+    assert_operator tuber.touches, :>, 0, "a slow batch must touch its jobs to hold the reservation"
   end
 
   test "process_one_batch keeps a slow batch's jobs alive" do
     # Covers the wiring, not just keeping_alive in isolation: drop the wrapper
     # from process_one_batch and this is the test that notices.
-    job = FakeJob.new
     consumer = FastTouchConsumer.new { sleep 0.05 }
-    consumer.define_singleton_method(:reserve_batch) { [job] }
+    tuber = attach_fake_tuber(consumer)
+    consumer.define_singleton_method(:reserve_batch) { [Object.new] }
 
     consumer.send(:process_one_batch)
 
-    assert_operator job.touches, :>, 0, "the real batch path must hold its reservations"
+    assert_operator tuber.touches, :>, 0, "the real batch path must hold its reservations"
   end
 
   # Writes transactions_spans, so it sizes that database's cache to its backlog.
@@ -110,7 +93,7 @@ class Ingest::TubeConsumerTest < ActiveSupport::TestCase
     # Covers the wiring: the lease has to be on the thread that writes, and
     # every reserve — not just the non-empty ones — has to reach CacheBoost.
     conn = TransactionsSpansRecord.connection_pool.lease_connection
-    consumer = BoostingConsumer.new(Array.new(Ingest::CacheBoost::BOOST_BATCH) { FakeJob.new })
+    consumer = BoostingConsumer.new(Array.new(Ingest::CacheBoost::BOOST_BATCH) { Object.new })
 
     consumer.send(:start_cache_boost)
     consumer.send(:process_one_batch)
@@ -129,58 +112,99 @@ class Ingest::TubeConsumerTest < ActiveSupport::TestCase
   end
 
   test "the heartbeat stops once the batch is done" do
-    job = FakeJob.new
     consumer = FastTouchConsumer.new { nil }
+    tuber = attach_fake_tuber(consumer)
 
-    consumer.send(:keeping_alive, [job]) { nil }
-    settled = job.touches
+    consumer.send(:keeping_alive) { nil }
+    settled = tuber.touches
     sleep 0.05
 
-    assert_equal settled, job.touches, "heartbeat must not outlive the batch"
+    assert_equal settled, tuber.touches, "heartbeat must not outlive the batch"
   end
 
-  test "the heartbeat survives a job that can no longer be touched" do
-    # Jobs get deleted as a batch progresses; touching them then is expected.
-    dead = FakeJob.new(dead: true)
-    live = FakeJob.new
+  test "a failed touch neither stops the heartbeat nor reaches the batch" do
+    # A dropped connection: the run loop reconnects once the batch is done.
+    consumer = FastTouchConsumer.new { nil }
+    tuber = attach_fake_tuber(consumer, FakeTuberClient.new(touch_error: ::Tuber::NotConnected.new("gone")))
 
     assert_nothing_raised do
-      FastTouchConsumer.new { nil }.send(:keeping_alive, [dead, live]) { sleep 0.05 }
+      consumer.send(:keeping_alive) { sleep 0.05 }
     end
-    assert_operator live.touches, :>, 0, "one dead job must not stop the others being kept alive"
+    assert_operator tuber.touches, :>, 1, "one failed touch must not end the heartbeat"
   end
 
   test "keeping_alive stops the heartbeat even when the batch raises" do
-    job = FakeJob.new
     consumer = FastTouchConsumer.new { nil }
+    tuber = attach_fake_tuber(consumer)
 
     assert_raises(RuntimeError) do
-      consumer.send(:keeping_alive, [job]) { raise "boom" }
+      consumer.send(:keeping_alive) { raise "boom" }
     end
-    settled = job.touches
+    settled = tuber.touches
     sleep 0.05
 
-    assert_equal settled, job.touches, "a raising batch must still stop its heartbeat"
+    assert_equal settled, tuber.touches, "a raising batch must still stop its heartbeat"
   end
 
-  # Tuber-shaped job for the finalize path: stats.releases drives the
+  # Tuber-shaped job for the finalize path: the release count drives the
   # release-vs-bury decision, and body/id are what a bury report has to carry.
+  # With +came_with_stats+ the job is one tuber 0.20+ reserved: its stats
+  # came with it, and asking for them again is a test failure. No #delete: a
+  # finished job goes in a delete-batch, never one at a time.
   class FakeFinalizeJob
     Stats = Struct.new(:releases)
     attr_reader :id, :body, :buried, :released_with
 
-    def initialize(releases:, body: "{}", id: 42)
+    def initialize(releases:, body: "{}", id: 42, came_with_stats: false)
       @releases = releases
       @body = body
       @id = id
+      @came_with_stats = came_with_stats
       @buried = false
     end
 
-    def stats = Stats.new(@releases)
+    def reserve_stats = (Stats.new(@releases) if @came_with_stats)
+
+    def stats
+      raise "asked tuber for stats the job came with" if @came_with_stats
+      Stats.new(@releases)
+    end
 
     def bury = (@buried = true)
 
     def release(delay:) = (@released_with = delay)
+  end
+
+  test "finalize deletes the finished jobs in one delete-batch and retries the rest" do
+    consumer = TestConsumer.new
+    tuber = attach_fake_tuber(consumer)
+    first, second = FakeFinalizeJob.new(releases: 0, id: 1), FakeFinalizeJob.new(releases: 0, id: 2)
+    failed = FakeFinalizeJob.new(releases: 0, id: 3)
+
+    consumer.send(:finalize, [[first, :ok], [failed, :retry], [second, :ok]])
+
+    assert_equal [[1, 2]], tuber.delete_batches, "one delete-batch for every finished job"
+    assert_equal Ingest::TubeConsumer::RETRY_DELAY, failed.released_with
+    assert_nil first.released_with
+  end
+
+  test "finalize sends no delete-batch when nothing finished" do
+    consumer = TestConsumer.new
+    tuber = attach_fake_tuber(consumer)
+    failed = FakeFinalizeJob.new(releases: 0)
+
+    consumer.send(:finalize, [[failed, :retry]])
+
+    assert_empty tuber.delete_batches
+    assert_equal Ingest::TubeConsumer::RETRY_DELAY, failed.released_with
+  end
+
+  test "a job that came with its stats is buried without asking for them" do
+    job = FakeFinalizeJob.new(releases: Ingest::TubeConsumer::MAX_RETRIES, came_with_stats: true)
+
+    capture_bury_report(job)
+
+    assert job.buried, "the release count it came with says it's out of retries"
   end
 
   def capture_bury_report(job)
