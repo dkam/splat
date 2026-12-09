@@ -11,6 +11,25 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## 1.30.2 — 2026-12-09
+
+Tuber 0.19 and the tuber gem 0.13.0 (from 0.11.0). Same code otherwise.
+
+- `compose.yml` runs tuber 0.19 (`ghcr.io/tuberq/tuber:0.19`, was `:0.18`).
+  From 0.18 nothing needs doing on disk, and rolling back is starting the 0.18
+  image. From 0.16 or older, start tuber once with `--migrate-wal`, as 0.17
+  asked. 0.19 quotes the text fields of `stats` and `stats-job` so YAML keeps
+  them strings; Splat reads only their counts. `TUBER_NAME` now refuses a
+  control character, `"` and `\` at startup.
+- A producer or consumer whose reconnect gave up during a long tuber outage
+  now reconnects at its next command once tuber is back, instead of failing
+  every command until the process restarts. A `put_batch` that gave up on a
+  draining server no longer leaves the client dead either.
+- Stats values come back as tuber sends them, rather than with every `-`,
+  `:` and `~` turned into `_`.
+- A failed `put_batch` says which jobs got in, a dropped connection
+  included (`Tuber::PutBatchFailure`).
+
 ## 1.30.1 — 2026-12-08
 
 Four gems, for the advisories that failed bundler-audit on 1.30.0. The worst is
