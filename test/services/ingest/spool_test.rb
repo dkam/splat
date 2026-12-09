@@ -146,7 +146,7 @@ class Ingest::SpoolTest < ActiveSupport::TestCase
     with_tuber_down { 3.times { Ingest::Spool.put("splat.events", {"n" => it}) } }
 
     full = ::Tuber::OutOfStorageError.new("OUT_OF_STORAGE", "put-batch")
-    full.inserted = [{status: "INSERTED", id: "1"}]
+    ::Tuber::PutBatchFailure.tag(full, [{status: "INSERTED", id: "1"}], 0)
     with_stub(Ingest::Tuber, :put_batch, ->(*) { raise full }) do
       assert_raises(::Tuber::OutOfStorageError) { Ingest::Spool.replay }
     end
@@ -197,6 +197,7 @@ class Ingest::SpoolTest < ActiveSupport::TestCase
   end
 
   def too_big(inserted: nil)
-    ::Tuber::JobTooBigError.new("JOB_TOO_BIG", "put").tap { it.inserted = inserted }
+    error = ::Tuber::JobTooBigError.new("JOB_TOO_BIG", "put")
+    inserted ? ::Tuber::PutBatchFailure.tag(error, inserted, 0) : error
   end
 end

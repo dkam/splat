@@ -32,7 +32,7 @@ gem "solid_cable"
 
 # Tuber client (beaneater's successor): batched reserves, put tags, and the
 # recurring schedules that config/schedule.yml is synced into.
-gem "tuber", "~> 0.11"
+gem "tuber", "~> 0.13"
 
 # Drives the recurring scheduler (config/schedule.yml → tuber).
 gem "rufus-scheduler", "~> 3.9"
