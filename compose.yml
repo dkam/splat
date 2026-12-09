@@ -137,11 +137,11 @@ services:
     mem_limit: 128M
 
   tuber:
-    # 0.18 is the first tuber with put-batch, which spool replay uses (Splat
-    # runs on 0.16 and later). The minor tag takes 0.18's patch releases; a
-    # newer minor comes with a Splat release, so a pull can't bring a WAL
-    # format that needs --migrate-wal, as 0.8 and 0.17 did.
-    image: ghcr.io/tuberq/tuber:0.18
+    # Spool replay uses put-batch, which tuber has from 0.18 (Splat runs on
+    # 0.16 and later). The minor tag takes 0.19's patch releases; a newer
+    # minor comes with a Splat release, so a pull can't bring a WAL format
+    # that needs --migrate-wal, as 0.8 and 0.17 did.
+    image: ghcr.io/tuberq/tuber:0.19
     # The image's entrypoint is the bare `tuber` binary — without a subcommand
     # it prints help and exits. Env vars only populate flag values.
     command: server

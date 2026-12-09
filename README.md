@@ -260,7 +260,7 @@ services:
   # older tuber, add one running bin/scheduler — see "Recurring jobs" below.
 
   tuber:
-    image: ghcr.io/tuberq/tuber:0.18   # the minor tag: 0.18's patch releases, not 0.19
+    image: ghcr.io/tuberq/tuber:0.19   # the minor tag: 0.19's patch releases, not 0.20
     # The image entrypoint is the bare `tuber` binary; it needs a subcommand.
     # --migrate-wal upgrades an older binlog format in place on start.
     command: server --migrate-wal
