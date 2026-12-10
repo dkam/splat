@@ -11,6 +11,21 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## Unreleased
+
+### Changed
+
+- Gems: Puma 8.2.0 (from 8.0.5), mcp 1.13.1 (from 1.8.1), jwt 3.4.0,
+  sentry-rails 7.3.0, Pagy 43.8.9, tailwindcss-rails 4.7.0, Thruster 0.1.28,
+  Bootsnap 1.26.2 and Brotli 0.9.3. Puma now answers 400 to more malformed
+  requests, such as one with two `Host` headers or an unescaped `{` in its
+  path.
+
+### Fixed
+
+- CI's gem audit, which 14 advisories for addressable were failing: 2.10.0
+  (from 2.9.2). Only test and development gems load it.
+
 ## 1.30.3 — 2026-12-10
 
 Fewer round trips to tuber, fewer jobs sent twice when a connection drops
