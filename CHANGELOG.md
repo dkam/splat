@@ -11,7 +11,9 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
-## Unreleased
+## 1.30.6 — 2026-12-10
+
+Splat's MCP tools answer Claude Code again. No migrations.
 
 ### Fixed
 
