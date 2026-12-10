@@ -11,6 +11,17 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## 1.30.6 — 2026-12-10
+
+Splat's MCP tools answer Claude Code again. No migrations.
+
+### Fixed
+
+- Most MCP tools returned `null` to Claude Code since 1.30.5. mcp 1.13.1
+  sends `"structuredContent": null` for a tool with no structured copy of its
+  answer, and Claude Code showed that instead of the text. Splat leaves the
+  field out again.
+
 ## 1.30.5 — 2026-12-10
 
 Gem updates. Splat's own code is the same. No migrations.

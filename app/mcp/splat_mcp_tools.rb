@@ -1277,8 +1277,13 @@ class SplatMcpTools
   # The markdown is the answer; `structured` is an optional machine-readable
   # copy for the tools that declare an outputSchema (SplatMcpServer.output_schemas).
   # Both travel together — nothing is moved out of the text to make room for it.
+  # A tool without one leaves it out altogether: mcp 1.13.1 and up send a nil as
+  # `"structuredContent": null`, which Claude Code showed in place of the text.
   def render_text(text, structured: nil)
-    ::MCP::Tool::Response.new([{type: "text", text: text}], structured_content: structured)
+    content = [{type: "text", text: text}]
+    return ::MCP::Tool::Response.new(content) if structured.nil?
+
+    ::MCP::Tool::Response.new(content, structured_content: structured)
   end
 
   # The window as the caller should read it back: the range actually queried

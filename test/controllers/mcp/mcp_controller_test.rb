@@ -164,6 +164,26 @@ module Mcp
       assert_equal({"monitors" => []}, tool_structured)
     end
 
+    # A null structuredContent is an answer of its own from the 2026-07-28
+    # protocol on, and Claude Code showed it in place of the text.
+    test "a tool with no structured copy sends no structuredContent" do
+      [nil, MODERN_META].each do |meta|
+        call_tool("search_logs", {}, meta: meta)
+
+        assert_response :success
+        assert_match "No logs found", tool_text
+        assert_not JSON.parse(response.body)["result"].key?("structuredContent"), response.body
+      end
+    end
+
+    test "structured content goes out on the 2026-07-28 protocol too" do
+      call_tool("list_monitors", {}, meta: MODERN_META)
+
+      assert_response :success
+      assert_equal "complete", JSON.parse(response.body).dig("result", "resultType"), "expected the 2026-07-28 protocol's answer"
+      assert_equal({"monitors" => []}, tool_structured)
+    end
+
     test "find_n_plus_one_endpoints carries wasted time in markdown and structured content" do
       at = (Time.current - 2.hours).beginning_of_hour
       3.times do
@@ -1448,13 +1468,20 @@ module Mcp
         first_seen: Time.current, last_seen: Time.current)
     end
 
-    def call_tool(name, arguments)
+    # What marks a request as 2026-07-28: from then on there's no initialize,
+    # and every request says which protocol it speaks.
+    MODERN_META = {
+      "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities" => {}
+    }.freeze
+
+    def call_tool(name, arguments, meta: nil)
       post "/mcp",
         params: {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: {name: name, arguments: arguments}
+          params: {name: name, arguments: arguments, _meta: meta}.compact
         }.to_json,
         headers: {
           "Content-Type" => "application/json",
