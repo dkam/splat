@@ -11,6 +11,16 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## 1.30.4 — 2026-12-10
+
+The tuber gem 0.17.0. Same code otherwise. No migrations.
+
+### Changed
+
+- The tuber gem 0.17.0 (from 0.16.1). It adds `rate:` keys, for tuber 0.24,
+  and connecting to tuber on a Unix socket, and it no longer sets a `con:`
+  key's interval. Splat uses none of them.
+
 ## 1.30.3 — 2026-12-10
 
 Fewer round trips to tuber, fewer jobs sent twice when a connection drops
