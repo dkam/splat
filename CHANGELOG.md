@@ -15,12 +15,15 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
 ### Changed
 
-- The tuber gem 0.15.0 (from 0.13.0). Nothing Splat calls needs a newer
+- The tuber gem 0.16.1 (from 0.13.0). Nothing Splat calls needs a newer
   tuber than the 0.19 in `compose.yml`. From tuber 0.20 the gem takes a
   reserved job's stats from its reserve, so releasing or burying a failed
   job no longer sends a `stats-job` first; against 0.19 it asks once per
   connection and goes on as before. 0.15 can set a `con:` key's limit and
   interval in the server (tuber 0.22's `con-set`), which Splat doesn't use.
+  When something in front of tuber, such as a Docker port forward, takes
+  connections and drops them, a reconnect no longer gives up after one try,
+  or retries without end.
 - The event, transaction, log, check-in and forward consumers delete a
   batch's finished jobs with one `delete-batch`, where they sent a `delete`
   per job: a hundred round trips to tuber for a full batch, now one. A job
