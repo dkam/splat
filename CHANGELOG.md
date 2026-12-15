@@ -11,6 +11,32 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## 1.30.7 — 2026-12-15
+
+The tuber gem 0.19.0, which a tuber newer than 0.30.0 needs, and ingest no
+longer loses events without a word when tuber is full. No migrations.
+
+### Fixed
+
+- With tuber up but refusing jobs, because its memory or storage was full or
+  it was draining, ingest answered `200` and dropped the envelope, with only a
+  line in the log. OTLP log batches got a `500`, which a collector doesn't
+  send again. Both now get a `503`, the UI shows ingestion as degraded, and
+  it's reported to `SENTRY_DSN` at most once a minute. Nothing is spooled:
+  the spool stays for a tuber that can't be reached.
+
+### Changed
+
+- The tuber gem 0.19.0 (from 0.17.0). **Update Splat before updating tuber
+  past 0.30.0.** That tuber quotes the times in `stats-schedule`, which the
+  older gem gives as text, and the settings page then fails to load. Splat
+  still runs on the tuber 0.19 in `compose.yml`.
+- With a tuber after 0.30.0, a worker keeps the jobs it's working on when its
+  connection drops, or when a tuber with a binlog restarts. They went back to
+  the tube at once and were processed again. The other side of that: a worker
+  that's killed outright, as when it runs out of memory, now leaves its jobs
+  waiting out their two-minute TTR.
+
 ## 1.30.6 — 2026-12-10
 
 Splat's MCP tools answer Claude Code again. No migrations.
