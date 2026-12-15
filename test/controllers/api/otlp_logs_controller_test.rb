@@ -138,6 +138,22 @@ class Api::OtlpLogsControllerTest < ActionDispatch::IntegrationTest
     assert_response :service_unavailable
   end
 
+  test "answers 503 without spooling when tuber is full, so the collector tries again" do
+    Rails.cache.delete(Ingest::Health::REFUSED_REPORT_KEY)
+    Setting.instance.update!(store_logs: true)
+    reports = []
+    with_stub(Sentry, :capture_message, ->(*, **kw) { reports << kw[:fingerprint] }) do
+      with_stub(Ingest::Tuber, :put, ->(*, **) { raise ::Tuber::OutOfStorageError.new("OUT_OF_STORAGE", "put") }) do
+        post "/v1/logs", params: @payload.to_json,
+          headers: {"Content-Type" => "application/json", "Authorization" => "Bearer #{@project.public_key}"}
+      end
+    end
+
+    assert_response :service_unavailable
+    assert_equal 0, Ingest::Spool.stats[:jobs]
+    assert_equal [["ingest", "tuber_refused", "OUT_OF_STORAGE"]], reports
+  end
+
   test "answers 413 to a batch over 100 MB once decompressed" do
     Setting.instance.update!(store_logs: true)
     with_tuber_stub do |calls|

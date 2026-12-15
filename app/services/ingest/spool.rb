@@ -50,7 +50,9 @@ module Ingest
       end
 
       # Queues the job, or spools it when tuber can't be reached: :queued or
-      # :spooled. Raises Full when it can do neither.
+      # :spooled. Raises Full when it can do neither, and what tuber raised
+      # when it's up but refused the job (Tuber::REFUSAL_ERRORS), which isn't
+      # spooled.
       def put(tube, payload)
         Tuber.put(tube, payload)
         :queued

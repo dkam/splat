@@ -45,6 +45,17 @@ module Ingest
       Errno::EPIPE, Errno::ETIMEDOUT, EOFError, IOError, SocketError
     ].freeze
 
+    # Tuber is up and refusing every job: its memory or storage is full, it's
+    # draining, or (0.28 and older) its disk failed. Not spooled, as a dead
+    # socket is: the spool is for a tuber that can't be reached. A full one
+    # means the workers have been down or stuck for a long time, and the spool
+    # is emptied by one of them, so spooling would put the loss off and hide
+    # it. Ingest answers 503 instead (Health.tuber_refused).
+    REFUSAL_ERRORS = [
+      ::Tuber::OutOfMemoryError, ::Tuber::OutOfStorageError,
+      ::Tuber::DrainingError, ::Tuber::InternalError
+    ].freeze
+
     class << self
       def address
         ENV.fetch("TUBER_URL", "localhost:11330")

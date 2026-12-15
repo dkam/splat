@@ -40,8 +40,9 @@ module SentryProtocol
       @project = project
     end
 
-    # True once an item could be neither queued nor spooled (Ingest::Spool):
-    # the SDK should hear that the envelope was lost, not that it arrived.
+    # True once an item could be neither queued nor spooled (Ingest::Spool), or
+    # tuber refused it (Ingest::Tuber::REFUSAL_ERRORS): the SDK should hear that
+    # the envelope was lost, not that it arrived.
     def lost?
       @lost == true
     end
@@ -307,6 +308,10 @@ module SentryProtocol
         reason: "job too big",
         detail: "exceeds tuber's max job size — raise TUBER_MAX_JOB_SIZE or shrink the payload"
       )
+      false
+    rescue *Ingest::Tuber::REFUSAL_ERRORS => e
+      @lost = true
+      Ingest::Health.tuber_refused(e, kind: kind, project: project)
       false
     rescue Ingest::Spool::Full => e
       @lost = true

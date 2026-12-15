@@ -165,9 +165,9 @@ end
 # POST /api/:project_id/envelope/
 # Accepts Sentry envelope format
 # Returns: 200 OK, the envelope spooled to disk if tuber can't be reached
-# (Ingest::Spool); 503 when the spool is full too; 413 over Sentry's size
-# limits (SDKs don't retry either way). Streams switched off in Settings go
-# out as X-Sentry-Rate-Limits.
+# (Ingest::Spool); 503 when the spool is full too, or tuber is up but full;
+# 413 over Sentry's size limits (SDKs don't retry either way). Streams
+# switched off in Settings go out as X-Sentry-Rate-Limits.
 
 class Api::EnvelopesController < ApplicationController
   skip_before_action :verify_authenticity_token

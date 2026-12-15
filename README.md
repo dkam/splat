@@ -439,6 +439,8 @@ Splat doesn't write incoming events to SQLite on the request path. The ingest en
 
 **When Tuber is down**, the web service keeps what it can't enqueue on disk, in `storage/spool/`, and still answers `200`: SDKs drop an envelope after a `5xx` rather than sending it again, so answering `503` would lose it. The ingest worker puts the spooled jobs back on their tubes, oldest first, once Tuber answers again: on Tuber 0.18 and later in batches of up to 100, one round trip each. The spool is capped at 1 GB (`SPLAT_SPOOL_MAX_MB`) so a long outage can't fill the disk the databases share; past the cap, ingest answers `503`. While anything is spooled, `/_health` reports `degraded` with the count, and `get_status` shows it. A job can arrive twice if the worker dies or the connection drops mid-replay — harmless for events, which are unique on `event_id`.
 
+**When Tuber is up but full**, out of memory or storage, nothing is spooled: ingest answers `503`, the UI shows ingestion as degraded, and it's reported to `SENTRY_DSN` at most once a minute. Tuber only fills when the workers have been stopped or stuck for a long time, so that's what to look for.
+
 #### Endpoint Impact Ranking
 
 The performance dashboard ranks endpoints by **time spent** (`avg_duration × count`) rather than average duration. A 50ms endpoint hit 10,000×/day costs more total time than a 2s endpoint hit 5×/day — sorting by impact tells you where optimisation actually pays back. The same table also surfaces P95 alongside, so a tail-heavy endpoint isn't hidden by a low average.
