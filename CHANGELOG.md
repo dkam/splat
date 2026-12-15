@@ -24,7 +24,8 @@ what they're doing in Splat's own Splat. No migrations, no new variables.
   back from all three of one night's runs. Tuber 0.24 and later buries a job lost five times
   in a row, and a buried one blocks every later run: a night with a few deploys
   in it could have stopped retention without a word. Its limit is now 6 hours,
-  a new `ttr:` in `config/schedule.yml`.
+  a new `ttr:` in `config/schedule.yml`. `storage_stats_deep`, which reads each
+  database in one statement, has 12.
 - A maintenance worker that's killed, as a deploy does to one that's busy, gives
   its job back at once. With the tuber gem 0.19 and tuber 0.31, the job and
   everything queued behind it waited out the job's limit first.

@@ -80,9 +80,10 @@ reserved at once and their TTR clocks all start together, but they're processed
 serially. The effective budget is therefore `TTR ÷ n` per job, not `TTR`. Splat
 reserves 100 at a time.
 
-**Prefer `touch` over a bigger TTR.** `touch` resets a reserved job's TTR; the
-idiom is a heartbeat on an interval well inside TTR, for as long as the handler
-runs. Raising TTR to cover the slowest job instead:
+**Prefer `touch` over a bigger TTR, unless the job runs long SQLite statements**
+(below). `touch` resets a reserved job's TTR; the idiom is a heartbeat on an
+interval well inside TTR, for as long as the handler runs. Raising TTR to cover
+the slowest job instead:
 
 - trades away the only thing TTR does — a crashed worker's job now sits invisible
   for the new, longer TTR;
@@ -92,11 +93,13 @@ runs. Raising TTR to cover the slowest job instead:
 
 **A heartbeat can't beat during a long SQLite statement.** The sqlite3 gem holds
 Ruby's GVL until the statement is done, so no other thread in the process runs,
-the heartbeat's included. The TTR then has to outlast the longest single
-*statement*, whatever the heartbeat's interval. `data_retention` has a `ttr:` of
-its own in `config/schedule.yml` for this: on 2026-12-15 it ran at 120s, and
-tuber took it back in each of its three runs that night. Tuber buries a job lost
-five times in a row (0.24+), and a buried one holds its `idp:` key, as above.
+the heartbeat's included: in a 9-second one it beat 0 times. The TTR then has to
+outlast the longest single *statement*, whatever the heartbeat's interval. On
+2026-12-15 `data_retention` ran at 120s, and tuber took it back in each of its
+three runs that night. Two jobs have a `ttr:` of their own in
+`config/schedule.yml` for this, each longer than its whole run, as nobody had
+timed their statements: 6 hours for `data_retention`, 12 for
+`storage_stats_deep`, which reads each database in one.
 
 **Check:** `stats-job <id>` on a running job. `timeouts` above 0, or `state:
 ready` while the worker is still on it, means a statement outran the TTR. Splat
@@ -106,7 +109,12 @@ statement took".
 **A long TTR and a session don't mix.** From tuber 0.31 with gem 0.19, a
 consumer's reservations outlive its connection until their TTR runs out, so a
 killed worker's job stays reserved, and its `con:` key with it. The maintenance
-consumer therefore connects with `session: false`.
+consumer therefore connects with `session: false`, and a killed worker's job is
+ready again within seconds.
+
+**That's still a loss, and five in a row bury the job** (0.24+), which then holds
+its `idp:` key, as above. A longer TTR stops a run being lost for being slow, not
+for being killed, so don't deploy over a long maintenance job again and again.
 
 A heartbeat must touch **every job in the reserved batch**, not just the one
 executing — the other *n-1* are bleeding TTR in the background. `DEADLINE_SOON`

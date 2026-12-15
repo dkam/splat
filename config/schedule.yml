@@ -90,8 +90,8 @@ histogram_rollup:
 # of that has tuber give the job to the next worker while it's still running. On
 # 2026-12-15 all three runs were lost that way, two of them after a deploy, and
 # tuber buries a job lost 5 times in a row, which would have ended retention
-# until somebody noticed. A worker
-# that's killed still gives the job back at once (DispatchConsumer#new_client).
+# until somebody noticed. A worker that's killed still gives the job back at
+# once (DispatchConsumer#new_client).
 data_retention:
   class: Maintenance::RetentionJob
   tube: splat.maintenance
@@ -142,10 +142,14 @@ storage_stats:
 # the disk the whole way. It populates a table-size display — that is not worth
 # a full-dataset scan every day. Sunday, so the long tail lands on a quiet day.
 # If it needs to be more frequent, make it cheaper first.
+#
+# It reads each database in one statement, so no heartbeat gets through (see
+# data_retention). Its ttr is 12 hours, over that longest run.
 storage_stats_deep:
   class: Maintenance::StorageStatsJob
   args: ["deep"]
   tube: splat.maintenance
+  ttr: 43200
   schedule: cron 40 3 * * 0 Australia/Melbourne
   con: 1
   idp: storage_stats_deep

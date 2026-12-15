@@ -43,6 +43,7 @@ class Ingest::ScheduleTest < ActiveSupport::TestCase
 
   test "an entry has the default TTR unless it names its own" do
     assert_equal 6.hours.to_i, entry("data_retention").ttr
+    assert_equal 12.hours.to_i, entry("storage_stats_deep").ttr
     assert_equal Ingest::Tuber::DEFAULT_TTR, entry("storage_stats").ttr
   end
 
