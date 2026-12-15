@@ -33,6 +33,11 @@ module Monitors
       rescue => e
         Rails.logger.error "[Monitors::EvaluateJob] monitor=#{monitor.slug} failed: #{e.class}: #{e.message}"
       end
+
+      # Splat's own recurring jobs, which no monitor watches. It's here because
+      # this is the one job that runs every minute on a tube nothing heavy
+      # shares. If this job is the buried one, /_health says so.
+      Ingest::BuriedSchedules.report
     end
 
     private

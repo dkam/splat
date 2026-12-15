@@ -522,8 +522,9 @@ The schedule is replaced as a whole: an entry removed from the file is removed f
 
 #### Checking on it
 
-- **Settings → Scheduled jobs** lists every entry: what fires it (*tuber*, *bin/scheduler*, or *nothing*), when a worker last ran it, when it fires next, and its status — *Late* once a whole cycle has passed without a run, or *Stuck* when tuber's fires are deduplicating against a buried job (kick or delete it). A red banner says so when nothing fires them.
-- **`/_health`** reports `"scheduler": {"status": "late"}` and an overall `degraded` when `monitor_evaluation`, which runs every minute, hasn't run for five minutes. That's what catches a stopped schedule nobody is looking at — see [Uptime Kuma Setup](#uptime-kuma-setup).
+- **Settings → Scheduled jobs** lists every entry: what fires it (*tuber*, *bin/scheduler*, or *nothing*), when a worker last ran it, when it fires next, and its status — *Late* once a whole cycle has passed without a run, or *Stuck* when a run of it is buried, with why: tuber drops every later run until that one is kicked or deleted. A red banner says so when nothing fires them.
+- **`/_health`** reports `"scheduler": {"status": "late"}` and an overall `degraded` when `monitor_evaluation`, which runs every minute, hasn't run for five minutes. That's what catches a stopped schedule nobody is looking at — see [Uptime Kuma Setup](#uptime-kuma-setup). It's also `degraded` while any entry is stuck, and lists them in `scheduler.stuck`.
+- **A stuck job is reported to `SENTRY_DSN`**, within about a minute and again for each run it loses, if you've set that to send Splat's own errors somewhere. On a Tuber older than 0.23 the first report comes with the first lost run. `tuber-cli kick-job <id>` runs the buried job again.
 - **Tuber's own view:** `tuber schedules -a <host>:11330` lists each entry with its next and last fire.
 
 ### Data Retention and Cleanup
@@ -596,7 +597,7 @@ Response:
   "timestamp": "2025-10-23T12:34:56Z",
   "queue_depth": 0,
   "queue_status": "healthy",
-  "scheduler": {"status": "ok", "entry": "monitor_evaluation", "last_run_at": "2025-10-23T12:34:00Z"},
+  "scheduler": {"status": "ok", "entry": "monitor_evaluation", "last_run_at": "2025-10-23T12:34:00Z", "stuck": []},
   "spool": {"jobs": 0, "bytes": 0},
   "event_count": 1234,
   "issue_count": 56,
@@ -607,9 +608,10 @@ Response:
 ```
 
 **Response Fields:**
-- `status`: Overall system health — `degraded` when the queue is critical, the recurring jobs have stopped, or ingest is spooling to disk because Tuber can't be reached; `ok` otherwise
+- `status`: Overall system health — `degraded` when the queue is critical, the recurring jobs have stopped, one of them is stuck behind a buried run, or ingest is spooling to disk because Tuber can't be reached; `ok` otherwise
 - `queue_status`: Queue health (`healthy`, `warning`, or `critical`)
 - `scheduler.status`: `late` when `monitor_evaluation` (every minute) hasn't run for five minutes, counted from boot if it never has — nothing is firing the [recurring jobs](#recurring-jobs), or the ingest worker that runs it is down. `ok` otherwise
+- `scheduler.stuck`: The recurring jobs that can't run because an earlier run is buried, each with its `entry`, `job_id`, `reason` (from Tuber 0.31) and `buried_at`. `scheduler.status` stays `ok`, since the others still run
 - `spool`: Jobs ingest kept on disk while Tuber was unreachable, waiting to be queued (see [Ingestion Queue](#ingestion-queue-tuber))
 - `queue_depth`: Number of pending background jobs
 - `timestamp`: Current server time (ISO 8601)
@@ -644,7 +646,7 @@ QUEUE_CRITICAL_THRESHOLD=100 # queue_status becomes "critical", status becomes "
 - **JSON Path**: `$.status`
 - **Expected Value**: `ok`
 - **Alert When**: Value is not equal to expected value
-- **Result**: Alerts when the system is "degraded": critical queue depth, ingest spooling to disk, or the recurring jobs have stopped. The second has no other alert — Splat's own monitor alerts are one of the jobs that stopped — so watch `$.status` (or `$.scheduler.status`) even if you also watch the queue.
+- **Result**: Alerts when the system is "degraded": critical queue depth, ingest spooling to disk, the recurring jobs stopped, or one of them stuck behind a buried run. Stopped jobs have no other alert — Splat's own monitor alerts are one of them — so watch `$.status` even if you also watch the queue. `$.scheduler.status` covers stopped jobs but not a stuck one.
 
 **Notification Settings:**
 Configure Uptime Kuma to send alerts via:

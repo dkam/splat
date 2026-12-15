@@ -57,7 +57,7 @@ class NtfyNotifier
         "Content-Type" => "text/plain; charset=utf-8",
         # The headline, not the title: a header can't hold a line break, and an
         # error_highlight title has several. Net::HTTP raises on one.
-        "Title" => "[Splat] #{meta[:subject]}: #{issue.headline}",
+        "Title" => "[Splat] #{meta[:subject]} in #{issue.project.name.squish}: #{issue.headline}",
         "Priority" => setting.ntfy_priority.presence || "default",
         "Tags" => meta[:tags].join(",")
       }

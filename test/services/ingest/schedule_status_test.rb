@@ -1,25 +1,32 @@
 require "test_helper"
 
 class Ingest::ScheduleStatusTest < ActiveSupport::TestCase
-  Stats = Struct.new(:next_fire, :buried_streak)
+  Stats = Struct.new(:next_fire)
 
   # 10:30:20 UTC on a Wednesday: monitor_evaluation (every minute) was due at
   # 10:30 and 10:29; histogram_rollup (:05 past) at 10:05 and 09:05.
   NOW = Time.utc(2026, 10, 14, 10, 30, 20)
   BOOTED = NOW - 1.hour
 
-  def rows(held:, fallback: false)
+  def rows(held:, fallback: false, stuck: [])
     with_stub(Ingest::ScheduleStatus, :tuber_entries, -> { held }) do
       with_stub(Ingest::ScheduleStatus, :fallback_running?, -> { fallback }) do
         with_stub(Ingest::ScheduleStatus, :booted_at, -> { BOOTED }) do
-          Ingest::ScheduleStatus.entries(now: NOW).to_h { |row| [row.entry.name, row] }
+          with_stub(Ingest::BuriedSchedules, :find, -> { stuck }) do
+            Ingest::ScheduleStatus.entries(now: NOW).to_h { |row| [row.entry.name, row] }
+          end
         end
       end
     end
   end
 
-  def all_held(next_fire: NOW + 1.minute, buried_streak: 0)
-    Ingest::Schedule.entries.to_h { |e| [e.name, Stats.new(next_fire:, buried_streak:)] }
+  def all_held(next_fire: NOW + 1.minute)
+    Ingest::Schedule.entries.to_h { |e| [e.name, Stats.new(next_fire:)] }
+  end
+
+  def stuck(name, skipped: 3)
+    Ingest::BuriedSchedules::Stuck.new(entry: Ingest::Schedule.entry(name), job_id: 42,
+      reason: "timeout", buried_at: NOW - 1.hour, skipped:)
   end
 
   test "every entry tuber holds is run by tuber, with tuber's next fire" do
@@ -51,11 +58,18 @@ class Ingest::ScheduleStatusTest < ActiveSupport::TestCase
     refute_equal :unscheduled, row.state
   end
 
-  test "an entry whose fires dedupe against a buried job is stuck" do
-    row = rows(held: all_held(buried_streak: 3))["histogram_rollup"]
+  test "an entry behind a buried job is stuck, even before it has lost a run" do
+    ScheduleRun.record!("histogram_rollup", at: NOW - 1.minute)
+    all = rows(held: all_held, stuck: [stuck("histogram_rollup", skipped: 0)])
 
-    assert_equal :stuck, row.state
-    assert_equal 3, row.buried_streak
+    assert_equal :stuck, all["histogram_rollup"].state
+    assert_equal 42, all["histogram_rollup"].buried.job_id
+    refute_equal :stuck, all["data_retention"].state
+    assert_nil all["data_retention"].buried
+  end
+
+  test "with tuber unreachable nothing is called stuck" do
+    refute_includes rows(held: nil, stuck: nil).values.map(&:state), :stuck
   end
 
   test "a run since the previous due fire is ok" do
@@ -83,10 +97,27 @@ class Ingest::ScheduleStatusTest < ActiveSupport::TestCase
 
   # --- /_health ---------------------------------------------------------------
 
-  def health(at)
+  def health(at, stuck: [])
     with_stub(Ingest::ScheduleStatus, :booted_at, -> { BOOTED }) do
-      Ingest::ScheduleStatus.health(now: at)
+      with_stub(Ingest::BuriedSchedules, :find, -> { stuck }) do
+        Ingest::ScheduleStatus.health(now: at)
+      end
     end
+  end
+
+  # A monitor on scheduler.status is asking whether the schedule runs at all.
+  test "health lists a stuck entry without calling the schedule stopped" do
+    ScheduleRun.record!("monitor_evaluation", at: NOW - 1.minute)
+
+    result = health(NOW, stuck: [stuck("data_retention")])
+    assert_equal "ok", result[:status]
+    assert_equal [{entry: "data_retention", job_id: 42, reason: "timeout", buried_at: (NOW - 1.hour).iso8601}], result[:stuck]
+  end
+
+  test "health has nothing stuck when tuber can't be asked" do
+    ScheduleRun.record!("monitor_evaluation", at: NOW - 1.minute)
+
+    assert_equal [], health(NOW, stuck: nil)[:stuck]
   end
 
   test "health is ok while monitor_evaluation keeps running" do

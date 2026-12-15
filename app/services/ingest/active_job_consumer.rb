@@ -20,7 +20,7 @@ module Ingest
         nil
       rescue => e
         log_exception("[#{self.class.name}] job failed", e)
-        safe_finalize(job, :retry)
+        safe_finalize(job, :retry, e)
       end
     end
   end

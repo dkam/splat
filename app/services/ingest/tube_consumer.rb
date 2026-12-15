@@ -290,13 +290,13 @@ module Ingest
       body["class"].constantize.new.perform(*(body["args"] || []))
     end
 
-    # Settles a processed batch, given [job, :ok | :retry] pairs: one
-    # delete-batch for the jobs that are done, then a release or a bury for
-    # each one to retry.
+    # Settles a processed batch, given [job, :ok] or [job, :retry, error] for
+    # each: one delete-batch for the jobs that are done, then a release or a
+    # bury for each one to retry.
     def finalize(outcomes)
       done, failed = outcomes.partition { |_job, outcome| outcome == :ok }
       delete_all(done.map(&:first))
-      failed.each { |job, outcome| safe_finalize(job, outcome) }
+      failed.each { |job, outcome, error| safe_finalize(job, outcome, error) }
     end
 
     # One delete-batch (tuber 0.2.4+) where a delete per job cost a round trip
@@ -310,16 +310,18 @@ module Ingest
       @client.connection.delete_batch(jobs.map(&:id)) unless jobs.empty?
     end
 
-    def safe_finalize(job, outcome)
+    def safe_finalize(job, outcome, error = nil)
       case outcome
       when :ok then job.delete
-      when :retry then bury_or_release(job)
+      when :retry then bury_or_release(job, error)
       end
     rescue ::Tuber::NotFoundError
       # Already gone server-side — nothing to do.
     end
 
-    def bury_or_release(job)
+    # +error+ is what the job failed with. Tuber (0.31+) keeps its class as the
+    # bury's reason; the gem buries without one on an older tuber.
+    def bury_or_release(job, error = nil)
       releases = begin
         # From tuber 0.20 a job comes with its stats (the gem asks with
         # reserve-meta), so this needs no stats-job. From an older tuber
@@ -329,8 +331,8 @@ module Ingest
         0
       end
       if releases >= MAX_RETRIES
-        job.bury
-        report_bury(job, releases)
+        job.bury(reason: error)
+        report_bury(job, releases, error)
       else
         job.release(delay: RETRY_DELAY)
       end
@@ -347,11 +349,11 @@ module Ingest
     #
     # Reported after the bury, and rescued, so a reporting failure can never
     # cost us the bury itself or take down the consumer loop.
-    def report_bury(job, releases)
+    def report_bury(job, releases, error = nil)
       ident = job_identity(job)
       Rails.logger.error(
         "[#{self.class.name}] buried job after #{releases} retries " \
-        "tube=#{@tube} job_id=#{job.id} bytes=#{job.body.bytesize}" +
+        "tube=#{@tube} job_id=#{job.id} bytes=#{job.body.bytesize}#{" error=#{error.class}" if error}" +
         ident.map { |k, v| " #{k}=#{v}" }.join
       )
 
@@ -360,7 +362,7 @@ module Ingest
         level: :error,
         fingerprint: ["ingest", "job_buried", @tube],
         extra: {tube: @tube, consumer: self.class.name, releases: releases,
-                job_id: job.id, job_bytes: job.body.bytesize}.merge(ident)
+                job_id: job.id, job_bytes: job.body.bytesize, error_class: error&.class&.name}.compact.merge(ident)
       )
     rescue => e
       Rails.logger.error "[#{self.class.name}] failed to report buried job: #{e.class}: #{e.message}"

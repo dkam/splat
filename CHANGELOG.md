@@ -11,6 +11,32 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## 1.31.0 — 2026-12-15
+
+Splat says so when one of its own recurring jobs has stopped because a run of it
+is buried. No migrations, no new variables.
+
+### Added
+
+- An alert in Splat's own Splat (`SENTRY_DSN`) when a recurring job is stuck
+  behind a buried run, within about a minute, and again for each run it then
+  loses. A buried job blocks every later run of itself, and until now only the
+  settings page showed it. Tuber 0.24 and later buries a job by itself when it
+  loses it five times in a row, with nothing of Splat's running to report it.
+- `/_health` lists those jobs in `scheduler.stuck`, and its `status` is
+  `degraded` while there are any. `scheduler.status` and `queue_status` don't
+  change, so a monitor that reads only those won't notice.
+- Why a job was buried, with tuber 0.31: the class of the error it failed with,
+  or that it was lost too often. It's in the alert, in `/_health`, on the
+  settings page, and in tuber's own `list-jobs`.
+
+### Changed
+
+- ntfy titles name the project, as the emails have since 1.30.8:
+  "[Splat] New Issue in Covers: …".
+- The settings page calls a recurring job stuck as soon as a run of it is buried,
+  not from the first run it loses, which for a nightly job was a day later.
+
 ## 1.30.9 — 2026-12-15
 
 Nightly retention keeps its job for the whole run, and the maintenance jobs say
