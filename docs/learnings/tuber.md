@@ -90,6 +90,24 @@ runs. Raising TTR to cover the slowest job instead:
   was wrong the first time);
 - **still doesn't work with batch reserve**, since you'd need `TTR × batch_size`.
 
+**A heartbeat can't beat during a long SQLite statement.** The sqlite3 gem holds
+Ruby's GVL until the statement is done, so no other thread in the process runs,
+the heartbeat's included. The TTR then has to outlast the longest single
+*statement*, whatever the heartbeat's interval. `data_retention` has a `ttr:` of
+its own in `config/schedule.yml` for this: on 2026-12-15 it ran at 120s, and
+tuber took it back in each of its three runs that night. Tuber buries a job lost
+five times in a row (0.24+), and a buried one holds its `idp:` key, as above.
+
+**Check:** `stats-job <id>` on a running job. `timeouts` above 0, or `state:
+ready` while the worker is still on it, means a statement outran the TTR. Splat
+reports it too: search its own Splat's logs for "no heartbeat" and "one
+statement took".
+
+**A long TTR and a session don't mix.** From tuber 0.31 with gem 0.19, a
+consumer's reservations outlive its connection until their TTR runs out, so a
+killed worker's job stays reserved, and its `con:` key with it. The maintenance
+consumer therefore connects with `session: false`.
+
 A heartbeat must touch **every job in the reserved batch**, not just the one
 executing — the other *n-1* are bleeding TTR in the background. `DEADLINE_SOON`
 is the server telling a worker one of its reserved jobs is about to expire.

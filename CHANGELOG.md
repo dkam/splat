@@ -11,6 +11,33 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## 1.30.9 — 2026-12-15
+
+Nightly retention keeps its job for the whole run, and the maintenance jobs say
+what they're doing in Splat's own Splat. No migrations, no new variables.
+
+### Fixed
+
+- `data_retention` no longer loses its job to tuber partway through. One long
+  SQLite statement stops every other thread in the worker, the heartbeat that
+  renews the job's 2-minute limit included. On splat-booko tuber took the job
+  back from all three of one night's runs. Tuber 0.24 and later buries a job lost five times
+  in a row, and a buried one blocks every later run: a night with a few deploys
+  in it could have stopped retention without a word. Its limit is now 6 hours,
+  a new `ttr:` in `config/schedule.yml`.
+- A maintenance worker that's killed, as a deploy does to one that's busy, gives
+  its job back at once. With the tuber gem 0.19 and tuber 0.31, the job and
+  everything queued behind it waited out the job's limit first.
+
+### Added
+
+- Logs in Splat's own Splat (`SENTRY_DSN`) for the maintenance jobs: when each
+  starts and finishes, with how often tuber has had it back; any SQL statement
+  over 30 seconds, with its SQL; each part of the retention pass, with its rows
+  and time, and its progress every 5 minutes; and any worker whose heartbeat was
+  held up for a minute. Each is sent as it happens, so the last one says where a
+  job that has gone quiet is.
+
 ## 1.30.8 — 2026-12-15
 
 Issue emails say which project they're about. No migrations.

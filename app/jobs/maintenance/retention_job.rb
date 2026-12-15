@@ -52,33 +52,35 @@ module Maintenance
     # StatementTimeout/LockWaitTimeout are both StatementInvalid subclasses, so
     # contention is identified by message rather than class.
     BUSY_MESSAGE = /database (?:table )?is locked|BusyException/i
+    # How often a step that's still deleting says how far it's got.
+    PROGRESS_SECONDS = 300
 
     def perform
       Rails.logger.info "[Maintenance::RetentionJob] starting"
       start = Time.current
       setting = Setting.instance
 
-      events_deleted = retire_events(setting.events_data_cutoff_date)
+      events_deleted = step("events") { retire_events(setting.events_data_cutoff_date) }
       transactions_deleted, spans_deleted, span_trees_deleted = retire_transactions_and_spans(
         transactions_cutoff: setting.transactions_data_cutoff_date,
         spans_cutoff: setting.spans_data_cutoff_date
       )
-      logs_deleted = retire_logs(setting.logs_data_cutoff_date)
+      logs_deleted = step("logs") { retire_logs(setting.logs_data_cutoff_date) }
       # Both aggregate tables share the long histogram retention clock — they're
       # the historical performance record that outlives the raw transactions.
-      histograms_deleted = retire_histograms(setting.histograms_cutoff_date)
-      hourly_stats_deleted = retire_hourly_stats(setting.histograms_cutoff_date)
-      facets_deleted = retire_facets(setting)
+      histograms_deleted = step("histograms") { retire_histograms(setting.histograms_cutoff_date) }
+      hourly_stats_deleted = step("hourly_stats") { retire_hourly_stats(setting.histograms_cutoff_date) }
+      facets_deleted = step("facets") { retire_facets(setting) }
       # Lives on issues_events, so it must be deleted before that DB is vacuumed.
-      issue_facets_deleted = retire_issue_facets(setting.events_data_cutoff_date)
+      issue_facets_deleted = step("issue_facets") { retire_issue_facets(setting.events_data_cutoff_date) }
       # Monitor runs sit beside the issues they raise, so they share its clock.
-      check_ins_deleted = retire_check_ins(setting.events_data_cutoff_date)
+      check_ins_deleted = step("check_ins") { retire_check_ins(setting.events_data_cutoff_date) }
 
       vacuum(IssuesEventsRecord)
       vacuum(TransactionsSpansRecord)
 
       duration = (Time.current - start).round(2)
-      Rails.logger.info "[Maintenance::RetentionJob] done in #{duration}s — events:#{events_deleted}, transactions:#{transactions_deleted}, spans:#{spans_deleted}, span_trees:#{span_trees_deleted}, logs:#{logs_deleted}, histograms:#{histograms_deleted}, hourly_stats:#{hourly_stats_deleted}, facets:#{facets_deleted}, issue_facets:#{issue_facets_deleted}, check_ins:#{check_ins_deleted}"
+      SelfLog.info "[Maintenance::RetentionJob] done in #{duration}s — events:#{events_deleted}, transactions:#{transactions_deleted}, spans:#{spans_deleted}, span_trees:#{span_trees_deleted}, logs:#{logs_deleted}, histograms:#{histograms_deleted}, hourly_stats:#{hourly_stats_deleted}, facets:#{facets_deleted}, issue_facets:#{issue_facets_deleted}, check_ins:#{check_ins_deleted}"
       {
         duration: duration,
         events_deleted: events_deleted,
@@ -95,6 +97,33 @@ module Maintenance
     end
 
     private
+
+    # Runs one part of the pass and says how many rows went and how long it
+    # took, so a pass that's slow or stuck can be placed: it's in the part after
+    # the last one reported. #progress says more while a long one runs.
+    def step(name)
+      @step = name
+      @step_started = @progress_at = monotonic
+      rows = yield
+      seconds = (monotonic - @step_started).round(1)
+      SelfLog.info("[Maintenance::RetentionJob] #{name}: #{rows} deleted in #{seconds}s",
+        step: name, rows: rows, duration_s: seconds)
+      rows
+    ensure
+      @step = nil
+    end
+
+    # Called after every batch; logs once in PROGRESS_SECONDS.
+    def progress(rows)
+      return if @step.nil? || monotonic - @progress_at < PROGRESS_SECONDS
+
+      @progress_at = monotonic
+      seconds = (@progress_at - @step_started).round
+      SelfLog.info("[Maintenance::RetentionJob] #{@step}: #{rows} deleted so far, #{seconds}s in",
+        step: @step, rows: rows, duration_s: seconds)
+    end
+
+    def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     # Drop facet values not seen within their stream's data-retention window: a
     # value absent that long points at zero surviving rows, so it should leave the
@@ -162,23 +191,31 @@ module Maintenance
     # fully aged out (~30 days); after that, drop the Span branches here, the
     # `spans` table, and the from_record fallback in Span.for_transaction.
     def retire_transactions_and_spans(transactions_cutoff:, spans_cutoff:)
-      spans_deleted = batched_delete_all(Span.where("timestamp < ?", spans_cutoff))
-      span_trees_deleted = batched_delete_all(SpanTree.where("timestamp < ?", spans_cutoff))
+      spans_deleted = step("spans") { batched_delete_all(Span.where("timestamp < ?", spans_cutoff)) }
+      span_trees_deleted = step("span_trees") { batched_delete_all(SpanTree.where("timestamp < ?", spans_cutoff)) }
 
       txn_scope = Transaction.where("timestamp < ?", transactions_cutoff)
       # Drop any remaining spans/span_trees linked to retiring transactions,
       # regardless of span cutoff. Stream (project_id, transaction_id) pairs in
       # batches — avoids materialising every retiring UUID at once, and keeps the
       # delete scoped to the project (transaction_id is not globally unique).
-      txn_scope.in_batches(of: BATCH_SIZE) do |batch|
-        batch.pluck(:project_id, :transaction_id).group_by(&:first).each do |project_id, pairs|
-          ids = pairs.map(&:last)
-          spans_deleted += Span.where(project_id: project_id, transaction_id: ids).delete_all
-          span_trees_deleted += SpanTree.where(project_id: project_id, transaction_id: ids).delete_all
+      step("spans of aged transactions") do
+        linked = 0
+        txn_scope.in_batches(of: BATCH_SIZE) do |batch|
+          batch.pluck(:project_id, :transaction_id).group_by(&:first).each do |project_id, pairs|
+            ids = pairs.map(&:last)
+            spans = Span.where(project_id: project_id, transaction_id: ids).delete_all
+            span_trees = SpanTree.where(project_id: project_id, transaction_id: ids).delete_all
+            spans_deleted += spans
+            span_trees_deleted += span_trees
+            linked += spans + span_trees
+          end
+          progress(linked)
+          sleep SLEEP_BETWEEN_BATCHES
         end
-        sleep SLEEP_BETWEEN_BATCHES
+        linked
       end
-      txn_deleted = batched_delete_all(txn_scope)
+      txn_deleted = step("transactions") { batched_delete_all(txn_scope) }
       [txn_deleted, spans_deleted, span_trees_deleted]
     end
 
@@ -202,6 +239,7 @@ module Maintenance
     # sign of contention rather than grinding.
     def vacuum(base, pages: VACUUM_PAGES, max_seconds: VACUUM_MAX_SECONDS, pause: VACUUM_STEP_PAUSE)
       conn = base.connection
+      started = monotonic
 
       # Checkpoint first, or there is close to nothing to reclaim: the deletes
       # above have just written a large WAL, and a free page the WAL still
@@ -255,9 +293,11 @@ module Maintenance
         elsif Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline then "hit #{max_seconds}s budget"
         else "no further pages reclaimable after #{stalls} checkpoint(s) — WAL still references them"
         end
-      Rails.logger.info(
+      seconds = (monotonic - started).round(1)
+      SelfLog.info(
         "[Maintenance::RetentionJob] vacuum #{base}: freelist #{before} -> #{after} " \
-        "in #{steps} step(s) — #{stopped}#{", resuming next run" unless after.zero?}"
+        "in #{steps} step(s), #{seconds}s — #{stopped}#{", resuming next run" unless after.zero?}",
+        step: "vacuum #{base}", freelist_before: before, freelist_after: after, duration_s: seconds
       )
       {freelist_before: before, freelist_after: after, steps: steps, stalls: stalls}
     rescue ActiveRecord::StatementInvalid => e
@@ -266,7 +306,7 @@ module Maintenance
       # non-SQLite adapter) is equally not worth aborting the whole retention
       # pass for, but say which happened.
       reason = e.message.match?(BUSY_MESSAGE) ? "database locked" : e.message
-      Rails.logger.warn "[Maintenance::RetentionJob] incremental_vacuum stopped on #{base}: #{reason}"
+      SelfLog.warn "[Maintenance::RetentionJob] incremental_vacuum stopped on #{base}: #{reason}"
       nil
     end
 
@@ -284,7 +324,7 @@ module Maintenance
       conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
       true
     rescue ActiveRecord::StatementInvalid => e
-      Rails.logger.warn "[Maintenance::RetentionJob] checkpoint failed on #{base}: #{e.message}"
+      SelfLog.warn "[Maintenance::RetentionJob] checkpoint failed on #{base}: #{e.message}"
       false
     end
 
@@ -296,6 +336,7 @@ module Maintenance
       total = 0
       scope.in_batches(of: BATCH_SIZE) do |batch|
         total += batch.delete_all
+        progress(total)
         sleep SLEEP_BETWEEN_BATCHES
       end
       total

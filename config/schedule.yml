@@ -21,6 +21,11 @@
 # Interval and hourly jobs stay zone-free: they fire the same number of times
 # whichever zone you name them in.
 #
+# `ttr:` is how many seconds tuber waits to hear from the worker before it gives
+# the job to another (default 120, Ingest::Tuber::DEFAULT_TTR). The worker's
+# heartbeat renews it, so it needn't cover the job, only the longest the
+# heartbeat can be held up: one SQLite statement.
+#
 # `con:` adds a tuber concurrency tag so the server caps simultaneous reserves
 # for jobs sharing that key. Maintenance jobs use con:1 — only one heavy
 # flush/retention/cleanup can run at a time across the pool, regardless of how
@@ -78,9 +83,19 @@ histogram_rollup:
 # Daily delete-by-timestamp of aged events/transactions/spans, plus
 # incremental_vacuum to actually return pages to disk. Histograms are
 # retained much longer than raw rows.
+#
+# The ttr is 6 hours, longer than the whole pass (3 hours and more on
+# splat-booko), because the worker can't be relied on to keep the job alive: one
+# long SQLite statement holds the GVL, which stops the heartbeat, and 2 minutes
+# of that has tuber give the job to the next worker while it's still running. On
+# 2026-12-15 all three runs were lost that way, two of them after a deploy, and
+# tuber buries a job lost 5 times in a row, which would have ended retention
+# until somebody noticed. A worker
+# that's killed still gives the job back at once (DispatchConsumer#new_client).
 data_retention:
   class: Maintenance::RetentionJob
   tube: splat.maintenance
+  ttr: 21600
   schedule: cron 0 2 * * * Australia/Melbourne
   con: 1
   idp: data_retention

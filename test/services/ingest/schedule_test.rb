@@ -41,6 +41,17 @@ class Ingest::ScheduleTest < ActiveSupport::TestCase
     assert_equal({idp: ["monitor_evaluation", Ingest::Schedule::IDP_COOLDOWN]}, entry("monitor_evaluation").put_options)
   end
 
+  test "an entry has the default TTR unless it names its own" do
+    assert_equal 6.hours.to_i, entry("data_retention").ttr
+    assert_equal Ingest::Tuber::DEFAULT_TTR, entry("storage_stats").ttr
+  end
+
+  test "a TTR that isn't a number is refused when the file loads" do
+    assert_raises(ArgumentError) do
+      Ingest::Schedule.load({"x" => {"class" => "X", "tube" => "t", "schedule" => "cron 0 2 * * *", "ttr" => "6h"}})
+    end
+  end
+
   test "a schedule that isn't a cron line is refused" do
     error = assert_raises(ArgumentError) do
       Ingest::Schedule.load({"x" => {"class" => "X", "tube" => "t", "schedule" => "every 10m"}})
@@ -63,7 +74,7 @@ class Ingest::ScheduleTest < ActiveSupport::TestCase
 
     retention = client.entries.find { |e| e.name == "data_retention" }
     body = JSON.generate(entry("data_retention").body)
-    assert_equal "data_retention splat.maintenance 1024 0 120 #{body.bytesize} " \
+    assert_equal "data_retention splat.maintenance 1024 0 21600 #{body.bytesize} " \
       "idp:data_retention:30 con:1 0 2 * * * Australia/Melbourne", retention.line
     assert_equal body, retention.body
   end

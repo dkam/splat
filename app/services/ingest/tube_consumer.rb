@@ -39,6 +39,10 @@ module Ingest
     # (Tuber::DEFAULT_TTR is 120s). Touching early is free; touching late isn't.
     TOUCH_INTERVAL = 30
 
+    # A heartbeat this many intervals after the last is reported: something kept
+    # every other thread in the process from running.
+    LATE_BEATS = 2
+
     # Seconds to wait between attempts to (re)connect to tuber. The worker
     # retries for as long as it takes — on boot it waits for tuber to come up,
     # and after a tuber restart it reconnects and re-watches its tube — so a
@@ -127,9 +131,10 @@ module Ingest
       # interval but wakes the instant the batch finishes, so `ensure` never
       # blocks waiting for a nap to end.
       finished = Queue.new
-      heartbeat = Thread.new do
-        touch_held until finished.pop(timeout: touch_interval)
-      end
+      # Read here, not in the thread: a batch that opens with a long statement
+      # holds the thread up before its first line.
+      started = monotonic
+      heartbeat = Thread.new { beat_until(finished, started) }
       yield
     ensure
       finished&.push(true)
@@ -145,6 +150,39 @@ module Ingest
 
     private
 
+    # Touches the jobs every touch_interval until something is pushed on
+    # +finished+. A beat can come very late, since the sqlite3 gem holds the GVL
+    # for a whole statement: the heartbeat doesn't run until it's over, and past
+    # the jobs' TTR tuber has taken them back. That showed nowhere but in
+    # tuber's own stats, so a late beat is reported.
+    def beat_until(finished, last)
+      loop do
+        done = finished.pop(timeout: touch_interval)
+        # Timed from touch to touch, as tuber sees it. A statement can start
+        # while this one waits for its reply, and that wait counts too.
+        beat = monotonic
+        quiet = beat - last
+        held = touch_held unless done
+        report_late_beat(quiet, held) if quiet > touch_interval * LATE_BEATS
+        break if done
+
+        last = beat
+      end
+    end
+
+    # +held+ is how many jobs tuber says this consumer still has, nil if it
+    # wasn't asked (the batch is over) or couldn't answer.
+    def report_late_beat(quiet, held)
+      SelfLog.warn("[#{self.class.name}] no heartbeat for #{quiet.round}s on #{@tube}: " \
+        "something held the process, most likely long SQLite statements" \
+        "#{". Tuber says it holds no jobs now" if held == 0}",
+        consumer: self.class.name, tube: @tube, quiet_s: quiet.round(1), jobs_held: held)
+    end
+
+    def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    # Returns how many jobs tuber says this consumer still holds, nil if it
+    # couldn't be asked.
     def touch_held
       @client.jobs.touch_all
     rescue
@@ -180,7 +218,7 @@ module Ingest
       attempt = 0
       until @stop
         begin
-          @client = Tuber.consumer_client
+          @client = new_client
           @client.tubes.watch!(@tube)
           Rails.logger.info "[#{self.class.name}] watching #{@tube}"
           after_connect
@@ -195,6 +233,10 @@ module Ingest
       end
       false
     end
+
+    # Overridable. The client's session keeps its jobs over a dropped connection
+    # or a tuber restart.
+    def new_client = Tuber.consumer_client
 
     # Override. Runs after every (re)connect, so after every tuber restart.
     # Must not raise: the consumer is already watching its tube.

@@ -31,6 +31,46 @@ class Maintenance::RetentionJobTest < ActiveSupport::TestCase
     assert kept > (Time.current - 540.days), "surviving row is within the retention window"
   end
 
+  # Runs a pass with SelfLog.info recorded as [message, attributes].
+  def logged_pass
+    lines = []
+    with_stub(SelfLog, :info, ->(message, **attributes) { lines << [message, attributes] }) do
+      Maintenance::RetentionJob.new.perform
+    end
+    lines
+  end
+
+  test "each part of the pass is reported as it ends, with its rows" do
+    old = 200.days.ago
+    id = SecureRandom.uuid
+    Transaction.create!(project: @project, transaction_id: id, transaction_name: "GET /x", timestamp: old, duration: 100)
+    create_span_tree(transaction_id: id, timestamp: old)
+
+    lines = logged_pass
+
+    rows = lines.filter_map { |_, a| [a[:step], a[:rows]] if a.key?(:rows) }.to_h
+    assert_equal ["events", "spans", "span_trees", "spans of aged transactions", "transactions", "logs",
+      "histograms", "hourly_stats", "facets", "issue_facets", "check_ins"], rows.keys
+    assert_equal({"span_trees" => 1, "transactions" => 1, "events" => 0}, rows.slice("span_trees", "transactions", "events"))
+    assert_match(/done in .* transactions:1, spans:0, span_trees:1/, lines.last[0])
+  end
+
+  test "a part that's still deleting says how far it's got" do
+    old = 200.days.ago
+    2.times do
+      Transaction.create!(project: @project, transaction_id: SecureRandom.uuid, transaction_name: "GET /x", timestamp: old, duration: 100)
+    end
+    job = Maintenance::RetentionJob.new
+    # Every reading of the clock is six minutes after the last.
+    now = 0
+    job.define_singleton_method(:monotonic) { now += 360 }
+
+    lines = []
+    with_stub(SelfLog, :info, ->(message, **attributes) { lines << message }) { job.perform }
+
+    assert lines.any? { |line| line.match?(/transactions: 2 deleted so far, \d+s in/) }, lines.inspect
+  end
+
   test "raw transactions are deleted while their aggregate history is retained" do
     old = (Time.current - 200.days)
     # Created via the model so the live bump writes the long-lived aggregates.
