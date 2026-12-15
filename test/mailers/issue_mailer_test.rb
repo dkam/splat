@@ -25,7 +25,7 @@ class IssueMailerTest < ActionMailer::TestCase
       email.deliver_now
     end
 
-    assert_equal "[Splat] New Issue: Test Error", email.subject
+    assert_equal "[Splat] New Issue in Project One: Test Error", email.subject
     assert_equal ["admin@example.com"], email.to
     assert_equal ["splat@example.com"], email.from
     assert_match "Test Error", email.body.encoded
@@ -51,7 +51,7 @@ class IssueMailerTest < ActionMailer::TestCase
       email.deliver_now
     end
 
-    assert_equal "[Splat] Issue Reopened: Test Error", email.subject
+    assert_equal "[Splat] Issue Reopened in Project One: Test Error", email.subject
     assert_equal ["admin@example.com"], email.to
     assert_match "Issue Reopened", email.body.encoded
     assert_match @issue.count.to_s, email.body.encoded
@@ -75,9 +75,9 @@ class IssueMailerTest < ActionMailer::TestCase
   test "an error_highlight title gives its message line, not its snippet, to the subject" do
     @issue.update!(title: HIGHLIGHTED)
 
-    assert_equal "[Splat] New Issue: #{MESSAGE}", IssueMailer.new_issue(@issue).subject
-    assert_equal "[Splat] Issue Reopened: #{MESSAGE}", IssueMailer.issue_reopened(@issue).subject
-    assert_equal "[Splat] Issue burst detected: #{MESSAGE}", IssueMailer.burst_detected(@issue, 500).subject
+    assert_equal "[Splat] New Issue in Project One: #{MESSAGE}", IssueMailer.new_issue(@issue).subject
+    assert_equal "[Splat] Issue Reopened in Project One: #{MESSAGE}", IssueMailer.issue_reopened(@issue).subject
+    assert_equal "[Splat] Issue burst detected in Project One: #{MESSAGE}", IssueMailer.burst_detected(@issue, 500).subject
   end
 
   test "an error_highlight title heads the email with its message and sets the snippet below as code" do
@@ -89,6 +89,16 @@ class IssueMailerTest < ActionMailer::TestCase
       # The shared indent goes; the caret keeps its column under the code.
       assert_equal "job.perform\n^^^", html.at_css("pre")&.text, "#{name} html snippet"
       assert_includes email.text_part.body.decoded, "Issue: #{MESSAGE}\n\n    job.perform\n    ^^^\n", "#{name} text"
+    end
+  end
+
+  test "the subject and heading name the project" do
+    @project.update!(name: "Covers & Co")
+
+    each_email do |name, email|
+      assert_includes email.subject, " in Covers & Co: ", "#{name} subject"
+      assert_match(/ in Covers & Co\z/, Nokogiri::HTML(email.html_part.body.decoded).at_css("h1").text, "#{name} html heading")
+      assert_match(/ in Covers & Co$/, email.text_part.body.decoded.lines.first.chomp, "#{name} text heading")
     end
   end
 

@@ -11,6 +11,17 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## 1.30.8 — 2026-12-15
+
+Issue emails say which project they're about. No migrations.
+
+### Changed
+
+- Issue emails name the project in the subject and the heading, as in
+  "[Splat] Issue Reopened in Covers: …". It was only in the details below.
+  A mail filter that matches a subject up to its colon, such as
+  "[Splat] New Issue:", needs the colon dropped.
+
 ## 1.30.7 — 2026-12-15
 
 The tuber gem 0.19.0, which a tuber newer than 0.30.0 needs, and ingest no
