@@ -141,8 +141,8 @@ module Ingest
 
       # Consumers WATCH tubes; producers USE them. Keeping the consumer on its
       # own connection avoids leaking watched-tube state into web threads.
-      def consumer_client
-        ::Tuber.new(address)
+      def consumer_client(session: nil)
+        ::Tuber.new(address, session: session)
       end
 
       # Cheap liveness probe for the web chrome: distinguishes "tuber is up with

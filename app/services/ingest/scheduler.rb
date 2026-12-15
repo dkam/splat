@@ -151,7 +151,7 @@ module Ingest
         tags = entry.put_options.map { |k, v| "#{k}:#{Array(v).first}" }
         suffix = tags.empty? ? "" : " (#{tags.join(", ")})"
         Rails.logger.info "[Scheduler] firing #{entry.name} → #{entry.tube}#{suffix}"
-        report_put(entry.name, entry.tube, Tuber.put(entry.tube, entry.body, **entry.put_options))
+        report_put(entry.name, entry.tube, Tuber.put(entry.tube, entry.body, ttr: entry.ttr, **entry.put_options))
       }
       @rufus.cron(entry.cron, &handler)
     end

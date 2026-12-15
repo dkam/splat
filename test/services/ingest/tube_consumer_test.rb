@@ -133,6 +133,74 @@ class Ingest::TubeConsumerTest < ActiveSupport::TestCase
     assert_operator tuber.touches, :>, 1, "one failed touch must not end the heartbeat"
   end
 
+  # Runs the block with the messages SelfLog.warn is given recorded.
+  def warnings
+    lines = []
+    with_stub(SelfLog, :warn, ->(message, **attributes) { lines << [message, attributes] }) { yield }
+    lines
+  end
+
+  # One SQLite statement, which holds the GVL as a retention pass's long ones
+  # do, so no other thread runs until it's over.
+  def hold_gvl(seconds)
+    db = SQLite3::Database.new(":memory:")
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    rows = 200_000
+    loop do
+      from = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      db.execute("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < #{rows}) SELECT count(*) FROM c")
+      break if Process.clock_gettime(Process::CLOCK_MONOTONIC) - from >= seconds
+      rows *= 2
+      flunk "couldn't make a slow enough statement" if from - started > 30
+    end
+  ensure
+    db&.close
+  end
+
+  test "a heartbeat a long statement held up is reported" do
+    consumer = FastTouchConsumer.new { nil }
+    consumer.define_singleton_method(:touch_interval) { 0.1 }
+    attach_fake_tuber(consumer)
+
+    lines = warnings do
+      consumer.send(:keeping_alive) do
+        hold_gvl(0.5)
+        sleep 0.3 # the heartbeat gets to run again, and asks tuber what's left
+      end
+    end
+
+    message, attributes = lines.find { |_, a| a[:jobs_held] == 0 }
+    assert message, "expected a late heartbeat among #{lines.inspect}"
+    assert_match(/no heartbeat for .* on splat\.test/, message)
+    assert_match(/Tuber says it holds no jobs now/, message)
+    assert_operator attributes[:quiet_s], :>=, 0.2
+  end
+
+  test "a heartbeat still held up when the batch ends is reported too" do
+    consumer = FastTouchConsumer.new { nil }
+    consumer.define_singleton_method(:touch_interval) { 0.1 }
+    attach_fake_tuber(consumer)
+
+    assert_not_empty(warnings { consumer.send(:keeping_alive) { hold_gvl(0.5) } })
+  end
+
+  test "time held up while a touch waits for its reply counts" do
+    consumer = FastTouchConsumer.new { nil }
+    consumer.define_singleton_method(:touch_interval) { 0.1 }
+    tuber = attach_fake_tuber(consumer)
+    tuber.define_singleton_method(:touch_all) { sleep(0.4) && 1 }
+
+    assert_not_empty(warnings { consumer.send(:keeping_alive) { sleep 0.8 } })
+  end
+
+  test "a slow batch whose heartbeat runs isn't reported" do
+    consumer = FastTouchConsumer.new { nil }
+    consumer.define_singleton_method(:touch_interval) { 0.1 }
+    attach_fake_tuber(consumer)
+
+    assert_empty(warnings { consumer.send(:keeping_alive) { sleep 0.35 } })
+  end
+
   test "keeping_alive stops the heartbeat even when the batch raises" do
     consumer = FastTouchConsumer.new { nil }
     tuber = attach_fake_tuber(consumer)

@@ -115,6 +115,14 @@ class Ingest::SchedulerTest < ActiveSupport::TestCase
     assert_empty reports
   end
 
+  test "a put has its entry's TTR, as it would from tuber's own scheduler" do
+    retention, _reports = fire("data_retention", {status: "INSERTED", id: "1"})
+    rollup, _reports = fire("histogram_rollup", {status: "INSERTED", id: "2"})
+
+    assert_equal 6.hours.to_i, retention.first.last[:ttr]
+    assert_equal Ingest::Tuber::DEFAULT_TTR, rollup.first.last[:ttr]
+  end
+
   # --- Firing safely from more than one scheduler -----------------------------
 
   test "every entry carries an idp: key" do

@@ -11,12 +11,21 @@ module Ingest
 
     private
 
+    # Without a session, which would keep this worker's job for it after its
+    # connection drops, until the job's TTR runs out: hours, for data_retention.
+    # A deploy kills a worker that's partway through one, and since the jobs
+    # share a con: key, nothing else on the tube could start until then. Without
+    # one the job goes back at once. The cost is that it also goes back when
+    # tuber restarts, but the worker carries on, and its delete at the end
+    # still removes it.
+    def new_client = Tuber.consumer_client(session: false)
+
     def process_batch(jobs)
       jobs.each do |job|
         klass_name = nil
         body = JSON.parse(job.body)
         klass_name = body["class"]
-        dispatch(body)
+        JobReport.run(job, body) { dispatch(body) }
         job.delete
       rescue ::Tuber::NotFoundError
         nil

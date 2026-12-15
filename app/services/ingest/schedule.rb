@@ -34,7 +34,9 @@ module Ingest
 
     # One config/schedule.yml entry. +cron+ is the line without its "cron "
     # prefix, timezone included: "0 2 * * * Australia/Melbourne".
-    Entry = Data.define(:name, :job_class, :args, :tube, :cron, :con, :idp) do
+    # +ttr+ is how long tuber waits to hear from the worker before it gives the
+    # job to another: Tuber::DEFAULT_TTR unless the entry has its own.
+    Entry = Data.define(:name, :job_class, :args, :tube, :cron, :con, :idp, :ttr) do
       # The job each run puts. +schedule+ names the entry, so the worker that
       # runs it can record the run (ScheduleRun) whoever put it.
       def body
@@ -72,7 +74,8 @@ module Ingest
           end
           Entry.new(
             name: name, job_class: h.fetch("class"), args: h["args"] || [], tube: h.fetch("tube"),
-            cron: schedule.delete_prefix("cron ").strip, con: h["con"], idp: h["idp"]
+            cron: schedule.delete_prefix("cron ").strip, con: h["con"], idp: h["idp"],
+            ttr: Integer(h["ttr"] || Ingest::Tuber::DEFAULT_TTR)
           ).tap(&:fugit)
         end.freeze
       end
@@ -92,7 +95,7 @@ module Ingest
         client.schedules.sync(OWNER) do |s|
           entries.each do |e|
             s.add e.name, tube: e.tube, body: JSON.generate(e.body), cron: e.cron,
-              pri: Ingest::Tuber::DEFAULT_PRI, ttr: Ingest::Tuber::DEFAULT_TTR, delay: 0,
+              pri: Ingest::Tuber::DEFAULT_PRI, ttr: e.ttr, delay: 0,
               **e.put_options
           end
         end
