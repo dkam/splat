@@ -55,7 +55,7 @@ class NtfyNotifierTest < ActiveSupport::TestCase
     req = NtfyNotifier.outbound_request(@issue, "new_issue", setting: setting)
 
     assert_equal "https://ntfy.sh/splat-test", req[:url]
-    assert_equal "[Splat] New Issue: Boom", req[:headers]["Title"]
+    assert_equal "[Splat] New Issue in #{@project.name}: Boom", req[:headers]["Title"]
     assert_equal "high", req[:headers]["Priority"]
     assert_includes req[:headers]["Tags"], "boom"
     assert_includes req[:body], "Boom"
@@ -69,7 +69,7 @@ class NtfyNotifierTest < ActiveSupport::TestCase
     req = NtfyNotifier.outbound_request(@issue, "issue_reopened", setting: setting)
 
     assert_equal "Bearer secret-token", req[:headers]["Authorization"]
-    assert_equal "[Splat] Issue Reopened: Boom", req[:headers]["Title"]
+    assert_equal "[Splat] Issue Reopened in #{@project.name}: Boom", req[:headers]["Title"]
   end
 
   test "outbound_request builds burst variant with rate in body" do
@@ -78,7 +78,7 @@ class NtfyNotifierTest < ActiveSupport::TestCase
 
     req = NtfyNotifier.outbound_request(@issue, "issue_burst", setting: setting)
 
-    assert_equal "[Splat] Issue Burst: Boom", req[:headers]["Title"]
+    assert_equal "[Splat] Issue Burst in #{@project.name}: Boom", req[:headers]["Title"]
     assert_includes req[:body], "1500 events/hr"
   end
 
@@ -92,7 +92,7 @@ class NtfyNotifierTest < ActiveSupport::TestCase
 
     req = NtfyNotifier.outbound_request(@issue, "new_issue", setting: setting)
 
-    assert_equal "[Splat] New Issue: undefined local variable or method 'job' for main", req[:headers]["Title"]
+    assert_equal "[Splat] New Issue in #{@project.name}: undefined local variable or method 'job' for main", req[:headers]["Title"]
   end
 
   # Net::HTTP refuses a header with a line break by raising ArgumentError, which
@@ -117,7 +117,7 @@ class NtfyNotifierTest < ActiveSupport::TestCase
     NtfyNotifier.notify_new_issue(@issue)
 
     assert received.join(5), "ntfy never received the notification"
-    assert_includes received.value.map(&:downcase), "title: [splat] new issue: undefined local variable or method 'job' for main\r\n"
+    assert_includes received.value.map(&:downcase), "title: [splat] new issue in #{@project.name.downcase}: undefined local variable or method 'job' for main\r\n"
   ensure
     server&.close
   end
