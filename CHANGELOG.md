@@ -36,6 +36,7 @@ longer loses events without a word when tuber is full. No migrations.
   the tube at once and were processed again. The other side of that: a worker
   that's killed outright, as when it runs out of memory, now leaves its jobs
   waiting out their two-minute TTR.
+- selenium-webdriver 4.55.0 (from 4.54.0), which only the system tests use.
 
 ## 1.30.6 — 2026-12-10
 
