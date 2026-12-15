@@ -468,7 +468,12 @@
                   <% when :late %>
                     <span class="font-semibold text-amber-600 dark:text-amber-400" title="A whole cycle has passed without a run. It may be queued behind another maintenance job.">Late</span>
                   <% when :stuck %>
-                    <span class="font-semibold text-red-600 dark:text-red-400" title="Each fire is deduplicating against a buried job on <%= row.entry.tube %>. Kick or delete it.">Stuck behind a buried job (<%= pluralize(row.buried_streak, "fire") %> skipped)</span>
+                    <span class="font-semibold text-red-600 dark:text-red-400" title="Tuber drops every run of this job until the buried one<%= " (job #{row.buried.job_id})" if row.buried.job_id %> on <%= row.entry.tube %> is kicked or deleted.">Stuck behind a buried job (<%= pluralize(row.buried.skipped, "run") %> skipped)</span>
+                    <% if row.buried.why %>
+                      <div class="text-xs text-gray-500 dark:text-gray-400 whitespace-normal">
+                        <%= row.buried.why.upcase_first %><% if row.buried.buried_at %>, <%= time_ago_in_words(row.buried.buried_at) %> ago<% end %>
+                      </div>
+                    <% end %>
                   <% when :unscheduled %>
                     <span class="font-semibold text-red-600 dark:text-red-400">Not scheduled</span>
                   <% end %>

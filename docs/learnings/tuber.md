@@ -60,8 +60,20 @@ Two consequences worth designing around:
 - **Monitor `current_jobs_buried`, not just depth.** Depth cannot express this
   failure; it reports the healthy value.
 
-**Check:** `stats-tube` → `current_jobs_buried` and `total_buries`. `peek-buried`
-shows the body, `kick-job <id>` returns one job to ready.
+Since 1.31.0 Splat looks for this itself (`Ingest::BuriedSchedules`): every
+minute it asks tuber what each entry's `idp:` key names (`stats-idp`, 0.23+), and
+a buried answer is an alert, `degraded` in `/_health` and *Stuck* on the settings
+page. `buried-streak` in `stats-schedule` isn't enough, because it only counts
+from the first run lost: for a nightly job, that's a day after the bury.
+
+**A job can be buried with nothing of Splat's running.** Tuber 0.24+ does it to
+one lost too often, so a report from the consumer that buries (`report_bury`)
+never covers it. Tuber 0.31 says why, in `bury-reason`: `timeout` or `disconnect`
+for its own, and for Splat's the class of the error the job failed with.
+
+**Check:** `stats-tube` → `current_jobs_buried` and `total_buries`. `list-jobs`
+(0.31+) gives each buried job's reason and time, `peek-buried` shows a body, and
+`kick-job <id>` returns one job to ready.
 
 ## TTR is a dead-worker timer, not a job-duration budget
 

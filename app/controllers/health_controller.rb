@@ -53,12 +53,13 @@ class HealthController < ApplicationController
   end
 
   # "ok" unless the queue is critical, nothing is running the recurring jobs
-  # (retention, WAL checkpoints, monitor alerts), or ingest is spooling to disk
-  # because tuber can't be reached. The second can't alert any other way:
-  # alerting is one of the jobs that stopped.
+  # (retention, WAL checkpoints, monitor alerts), one of them is stuck behind a
+  # buried run, or ingest is spooling to disk because tuber can't be reached.
+  # The second can't alert any other way: alerting is one of the jobs that
+  # stopped.
   def overall_status(queue_depth, scheduler, spool)
     return "degraded" if queue_depth >= QUEUE_CRITICAL_THRESHOLD
-    return "degraded" if scheduler[:status] != "ok"
+    return "degraded" if scheduler[:status] != "ok" || scheduler[:stuck].any?
     return "degraded" if spool[:jobs].positive?
     "ok"
   end

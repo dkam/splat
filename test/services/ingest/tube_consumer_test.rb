@@ -221,7 +221,7 @@ class Ingest::TubeConsumerTest < ActiveSupport::TestCase
   # finished job goes in a delete-batch, never one at a time.
   class FakeFinalizeJob
     Stats = Struct.new(:releases)
-    attr_reader :id, :body, :buried, :released_with
+    attr_reader :id, :body, :buried, :bury_reason, :released_with
 
     def initialize(releases:, body: "{}", id: 42, came_with_stats: false)
       @releases = releases
@@ -238,7 +238,10 @@ class Ingest::TubeConsumerTest < ActiveSupport::TestCase
       Stats.new(@releases)
     end
 
-    def bury = (@buried = true)
+    def bury(reason: nil)
+      @bury_reason = reason
+      @buried = true
+    end
 
     def release(delay:) = (@released_with = delay)
   end
@@ -275,12 +278,35 @@ class Ingest::TubeConsumerTest < ActiveSupport::TestCase
     assert job.buried, "the release count it came with says it's out of retries"
   end
 
-  def capture_bury_report(job)
+  def capture_bury_report(job, error = nil)
     reported = nil
     with_stub(Sentry, :capture_message, ->(message, **opts) { reported = [message, opts] }) do
-      TestConsumer.new.send(:bury_or_release, job)
+      TestConsumer.new.send(:bury_or_release, job, error)
     end
     reported
+  end
+
+  # Tuber keeps the reason with the job, so list-jobs, the settings page and the
+  # stuck-schedule alert can say what it failed with.
+  test "a job is buried for the error it failed with" do
+    job = FakeFinalizeJob.new(releases: Ingest::TubeConsumer::MAX_RETRIES)
+    error = SQLite3::BusyException.new("database is locked")
+
+    _message, opts = capture_bury_report(job, error)
+
+    assert_same error, job.bury_reason
+    assert_equal "SQLite3::BusyException", opts[:extra][:error_class]
+  end
+
+  test "finalize buries each job of a batch for its own error" do
+    consumer = TestConsumer.new
+    attach_fake_tuber(consumer)
+    out = Ingest::TubeConsumer::MAX_RETRIES
+    key, type = FakeFinalizeJob.new(releases: out, id: 1), FakeFinalizeJob.new(releases: out, id: 2)
+
+    consumer.send(:finalize, [[key, :retry, KeyError.new], [type, :retry, TypeError.new]])
+
+    assert_equal [KeyError, TypeError], [key, type].map { |job| job.bury_reason.class }
   end
 
   test "a job under the retry budget is released, not buried" do

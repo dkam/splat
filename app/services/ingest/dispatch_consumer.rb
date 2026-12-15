@@ -31,7 +31,7 @@ module Ingest
         nil
       rescue => e
         log_exception("[#{self.class.name}] #{klass_name || "?"} failed", e)
-        safe_finalize(job, :retry)
+        safe_finalize(job, :retry, e)
       end
     end
   end

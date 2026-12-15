@@ -39,7 +39,7 @@ module Ingest
         [job, :ok]
       rescue => e
         log_exception("[#{self.class.name}] job failed", e)
-        [job, :retry]
+        [job, :retry, e]
       end
 
       finalize(outcomes)

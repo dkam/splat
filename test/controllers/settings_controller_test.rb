@@ -20,7 +20,7 @@ class SettingsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "lists each scheduled job with what runs it" do
-    stats = Struct.new(:next_fire, :buried_streak).new(2.minutes.from_now, 0)
+    stats = Struct.new(:next_fire).new(2.minutes.from_now)
     held = Ingest::Schedule.entries.to_h { |e| [e.name, stats] }
     ScheduleRun.record!("data_retention", at: 3.hours.ago)
 
@@ -32,6 +32,19 @@ class SettingsControllerTest < ActionDispatch::IntegrationTest
       refute_match "Nothing is running", section.text
     end
     assert_select "#scheduled-jobs tr", text: /data_retention.*tuber.*about 3 hours ago.*in 2 minutes.*OK/m
+  end
+
+  test "says why a scheduled job is stuck" do
+    held = Ingest::Schedule.entries.to_h { |e| [e.name, Struct.new(:next_fire).new(2.minutes.from_now)] }
+    stuck = Ingest::BuriedSchedules::Stuck.new(entry: Ingest::Schedule.entry("data_retention"),
+      job_id: 42, reason: "timeout", buried_at: 3.hours.ago, skipped: 1)
+
+    with_stub(Ingest::ScheduleStatus, :tuber_entries, -> { held }) do
+      with_stub(Ingest::BuriedSchedules, :find, -> { [stuck] }) { get settings_url }
+    end
+
+    assert_select "#scheduled-jobs tr", text: /data_retention.*Stuck behind a buried job \(1 run skipped\).*Lost too often.*about 3 hours ago/m
+    assert_select "#scheduled-jobs span[title*='(job 42)']", count: 1
   end
 
   # Tuber sends stats-schedule's times bare up to 0.30.0 and quoted after it,

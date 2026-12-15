@@ -15,7 +15,7 @@ class Ingest::ForwardConsumerTest < ActiveSupport::TestCase
       @finalized = nil
     end
 
-    def bury = @finalized = :bury
+    def bury(**) = @finalized = :bury
     def release(**) = @finalized = :release
   end
 

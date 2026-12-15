@@ -64,15 +64,18 @@ issue search: the agent-facing surface is ahead of the human-facing one. A
 filterable slow-request list (endpoint, env, release, min duration, time range)
 using the same query object as the MCP tool, so the two can't drift.
 
-## Queue-health self-monitoring (buried jobs)
+## Queue-health self-monitoring (what's left)
 
-Splat watches everyone else's health and not its own queue. Tuber buries jobs
-that fail repeatedly; today nothing notices. Wanted: buried/delayed counts on
-the health endpoint and the settings page, and an alert when buried > 0 or the
-ready count stays above a threshold for N minutes. Care needed to avoid the
-obvious loop — the alert path must not depend on the queue that's stuck (send
-inline, or at least degrade to a log + health-endpoint signal). Ties into the
-existing degraded-ingestion indicator rather than being a second mechanism.
+A recurring job stuck behind a buried run alerts since 1.31.0
+(`Ingest::BuriedSchedules`), and a job Splat buries itself is reported as it
+happens. Still missing:
+
+- Buried jobs on the settings page, by reason, with a button to retry the ones a
+  fix covers (`list-jobs` and `kick-buried`, tuber 0.31+).
+- An alert for an ingest job tuber buries after losing it too often: nothing of
+  Splat's is running then, and it holds no schedule's key.
+- An alert when the ready count stays above a threshold for N minutes. It mustn't
+  depend on the queue that's stuck: send inline, or at least degrade `/_health`.
 
 ## Cross-link monitors ↔ performance endpoints
 
