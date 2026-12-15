@@ -27,10 +27,13 @@ module Ingest
     # A dead socket: tuber was restarted or bounced under us. The tuber gem
     # reconnects inside the command, then retries it if it's safe to repeat
     # (stats, reserve) or re-raises the socket error if it isn't (put, delete,
-    # release, bury, touch: the first send's fate is unknown). It gives up with
-    # NotConnected when tuber stays down — at which point the cached connection
-    # is holding a closed socket that never heals on its own. Consumers (TubeConsumer) and the
-    # producer helper below both key off this list to rebuild the connection.
+    # release, bury, touch: the first send's fate is unknown). With a tuber
+    # after 0.30.0 a consumer's connection has a session, which keeps its jobs
+    # over the reconnect, so there it repeats a delete or touch for a job it
+    # still holds. It gives up with NotConnected when tuber stays down — at
+    # which point the cached connection is holding a closed socket that never
+    # heals on its own. Consumers (TubeConsumer) and the producer helper below
+    # both key off this list to rebuild the connection.
     #
     # ETIMEDOUT is how a socket fails when tuber's host vanished without
     # closing it: the gem's TCP keepalive (on by default since 0.8) gives up
