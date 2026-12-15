@@ -174,7 +174,9 @@ class Logs::ReaderDeletedFileTest < ActiveSupport::TestCase
     log = create_log(ingested_at: 3.days.ago, body: "mid-read")
     shard = Logs::DayFiles.shard_for_log_id(log.log_id)
     conn = shard.with { LogsRecord.connection_pool.checkout }
-    FileUtils.rm_f(shard.path)
+    # All three, as DayFiles.delete! does. A -wal left behind is replayed into
+    # the next file made for that day, and this log turns up in another test.
+    FileUtils.rm_f(["", "-wal", "-shm"].map { "#{shard.path}#{it}" })
 
     lister = Thread.new { Logs::DayFiles.shards }
     assert lister.join(2), "listing shards waited on the connection in use"
