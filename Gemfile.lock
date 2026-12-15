@@ -329,11 +329,11 @@ GEM
       rubocop (>= 1.75.0, < 2.0)
       rubocop-ast (>= 1.47.1, < 2.0)
     ruby-progressbar (1.13.0)
-    rubyzip (3.7.0)
+    rubyzip (3.7.1)
     rufus-scheduler (3.9.2)
       fugit (~> 1.1, >= 1.11.1)
     securerandom (0.4.1)
-    selenium-webdriver (4.54.0)
+    selenium-webdriver (4.55.0)
       base64 (~> 0.2)
       logger (~> 1.4)
       rubyzip (>= 1.2.2, < 4.0)
@@ -397,7 +397,7 @@ GEM
     thruster (0.1.28-x86_64-linux)
     timeout (0.6.1)
     tsort (0.2.0)
-    tuber (0.17.0)
+    tuber (0.19.0)
     turbo-rails (2.0.23)
       actionpack (>= 7.1.0)
       railties (>= 7.1.0)
@@ -471,7 +471,7 @@ DEPENDENCIES
   stimulus-rails
   tailwindcss-rails
   thruster
-  tuber (~> 0.17.0)
+  tuber (~> 0.19.0)
   turbo-rails
   tzinfo-data
   web-console

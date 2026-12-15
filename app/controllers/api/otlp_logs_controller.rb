@@ -64,6 +64,10 @@ class Api::OtlpLogsController < ApplicationController
   rescue Ingest::Decompression::Unreadable => e
     Rails.logger.warn "[OtlpLogs] bad gzip: #{e.message}"
     render json: {error: "invalid gzip"}, status: :bad_request
+  rescue *Ingest::Tuber::REFUSAL_ERRORS => e
+    # As below, the collector sends the batch again after a 503.
+    Ingest::Health.tuber_refused(e, kind: "log", project: project)
+    head :service_unavailable
   rescue Ingest::Spool::Full => e
     # Tuber unreachable and nowhere to keep the batch. A collector sends a
     # batch again after a 503, and drops it after a 500. Chunks queued or

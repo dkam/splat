@@ -139,6 +139,43 @@ class Api::EnvelopesControllerTest < ActionDispatch::IntegrationTest
     assert_response :service_unavailable
   end
 
+  # Tuber is up but taking nothing. The spool is for a tuber that can't be
+  # reached, so this is lost, and has to say so.
+  Ingest::Tuber::REFUSAL_ERRORS.each do |refusal|
+    test "answers 503 and reports it, without spooling, when tuber raises #{refusal}" do
+      Rails.cache.delete(Ingest::Health::REFUSED_REPORT_KEY)
+      @project.update!(forward_dsns: ["https://k@downstream.example/9"])
+      tubes = []
+      reports = []
+      put = ->(tube, *, **) {
+        tubes << tube
+        raise refusal.new("REFUSED", "put")
+      }
+      with_stub(Sentry, :capture_message, ->(*, **kw) { reports << kw[:fingerprint] }) do
+        with_stub(Ingest::Tuber, :put, put) { post_envelope }
+      end
+
+      assert_response :service_unavailable
+      assert_equal 0, Ingest::Spool.stats[:jobs]
+      assert_equal [Ingest::Tuber::EVENTS_TUBE], tubes, "forwarded an envelope the SDK was told was lost"
+      assert_equal [["ingest", "tuber_refused", "REFUSED"]], reports
+    end
+  end
+
+  # A full tuber refuses every envelope, and each report is itself an event.
+  test "reports a tuber that's refusing jobs once a minute, not once an envelope" do
+    Rails.cache.delete(Ingest::Health::REFUSED_REPORT_KEY)
+    reports = 0
+    with_stub(Sentry, :capture_message, ->(*, **) { reports += 1 }) do
+      with_stub(Ingest::Tuber, :put, ->(*, **) { raise ::Tuber::OutOfStorageError.new("OUT_OF_STORAGE", "put") }) do
+        3.times { post_envelope }
+      end
+    end
+
+    assert_response :service_unavailable
+    assert_equal 1, reports
+  end
+
   # Tuber is up and said no; the same envelope sent again would be refused again.
   test "answers 200 to an item too big for tuber" do
     reports = []

@@ -34,6 +34,23 @@ class SettingsControllerTest < ActionDispatch::IntegrationTest
     assert_select "#scheduled-jobs tr", text: /data_retention.*tuber.*about 3 hours ago.*in 2 minutes.*OK/m
   end
 
+  # Tuber sends stats-schedule's times bare up to 0.30.0 and quoted after it,
+  # and the gem before 0.19.0 gave a quoted one as a String, which this page
+  # can't call utc on. So the replies go through the gem's own parser here.
+  {"bare" => "%s", "quoted" => '"%s"'}.each do |how, as_sent|
+    test "reads the next fire from a tuber that sends its times #{how}" do
+      fire = 2.minutes.from_now.change(usec: 0)
+      client = tuber_replying(as_sent % fire.iso8601)
+
+      with_stub(Ingest::Tuber, :with_producer, ->(&block) { block.call(client) }) do
+        get settings_url
+      end
+
+      assert_response :success
+      assert_select "#scheduled-jobs td span[title='#{fire.utc.iso8601}']", count: Ingest::Schedule.entries.size
+    end
+  end
+
   test "index renders the compression panel when a snapshot has one" do
     # Regression: the compression branch references StorageStats::COMPRESSION_SAMPLE
     # and only renders when the snapshot carries compression data — an empty-cache
@@ -298,6 +315,21 @@ class SettingsControllerTest < ActionDispatch::IntegrationTest
     SettingsController.remove_method(:authenticated?)
     SettingsController.remove_method(:current_user_email)
     SettingsController.remove_method(:oidc_session_valid?)
+  end
+
+  # A client whose tuber holds every schedule.yml entry, each next firing at
+  # +next_fire+, written as tuber would send it. Only the socket is fake.
+  def tuber_replying(next_fire)
+    connection = Object.new
+    connection.define_singleton_method(:transmit_raw) do |command|
+      case command
+      when /\Alist-schedules/
+        "---\n" + Ingest::Schedule.entries.map { |e| "- #{Ingest::Schedule::OWNER} #{e.name}\n" }.join
+      when /\Astats-schedule/
+        "---\nnext-fire: #{next_fire}\nlast-fire: \"\"\nburied-streak: 0\n"
+      end
+    end
+    Struct.new(:schedules).new(::Tuber::Schedules.new(Struct.new(:connection).new(connection)))
   end
 
   # oidc_configured? reads ENV every call, so stubbing it is enough — no memo.

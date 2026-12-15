@@ -91,14 +91,14 @@ it throws new items in the limited categories away before sending them.
 | Response | When | What the SDK does |
 |---|---|---|
 | `200` | Everything else, an envelope Splat couldn't read or decompress included. With tuber down, the items and the forward are spooled to disk and replayed once it's back (`Ingest::Spool`). | Counts it as delivered |
-| `503` | Tuber didn't answer and the spool is full (`SPLAT_SPOOL_MAX_MB`) or can't be written. The envelope isn't forwarded either. | Counts it as lost |
+| `503` | Tuber didn't answer and the spool is full (`SPLAT_SPOOL_MAX_MB`) or can't be written, or tuber is up but refusing jobs, as when it's full (`Ingest::Tuber::REFUSAL_ERRORS`). The envelope isn't forwarded either. | Counts it as lost |
 | `413` | The body is over 20 MB as sent, or over 100 MB decompressed (Sentry's own limits). Decompression stops at the limit. | Counts it as lost |
 | `X-Sentry-Rate-Limits: 60:<categories>:organization:disabled`, on any response | A stream is switched off in Settings: `error` for events, `transaction`, `log_item` for logs | Stops sending those for 60 s, then sends again and gets the header again while the stream is still off |
 
 The header follows the [rate-limiting spec](https://develop.sentry.dev/sdk/expected-features/rate-limiting/).
 SDKs read it on a `200` as well as on a `429`. Splat never sends a `429`: an
 SDK given one with no header stops sending every category, errors included.
-The OTLP logs endpoint answers `503` too when tuber is down, and an OTLP
+The OTLP logs endpoint answers `503` in the same cases, and an OTLP
 collector does send the batch again after a `503`.
 
 ## 3. The event payload

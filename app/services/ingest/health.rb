@@ -13,6 +13,7 @@ module Ingest
   module Health
     KEY = "ingest_enqueue_health"
     WINDOW = 10.minutes
+    REFUSED_REPORT_KEY = "ingest_refused_report"
 
     class << self
       # Called from the ingest path when a put fails. kind: "event" /
@@ -32,6 +33,25 @@ module Ingest
       rescue => e
         # Health tracking must never break ingestion.
         Rails.logger.warn("Ingest::Health.record_failure failed: #{e.class}: #{e.message}")
+      end
+
+      # Tuber is up but taking no jobs (Tuber::REFUSAL_ERRORS), so this one is
+      # lost unless its sender tries again. Warns in the web UI, and reports
+      # upstream at most once a minute, as every job is refused while it lasts.
+      def tuber_refused(error, kind:, project:)
+        record_failure(kind: kind, reason: "Tuber refused it: #{error.status}")
+        Rails.logger.warn "[Ingest] #{kind} for project #{project.slug} refused by tuber: #{error.status}"
+        return unless Rails.cache.write(REFUSED_REPORT_KEY, true, expires_in: 60, unless_exist: true)
+
+        Sentry.capture_message(
+          "Ingest refused by tuber: #{error.status}",
+          level: :error,
+          fingerprint: ["ingest", "tuber_refused", error.status],
+          extra: {kind: kind, project: project.slug}
+        )
+      rescue => e
+        # As above: reporting must never break ingestion.
+        Rails.logger.warn("Ingest::Health.tuber_refused failed: #{e.class}: #{e.message}")
       end
 
       # The last failure record within WINDOW (count/kind/reason/at), or nil when
