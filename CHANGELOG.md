@@ -11,6 +11,18 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## Unreleased
+
+### Changed
+
+- The tuber gem is 0.22.0, and each process has one connection to tuber for
+  putting jobs and reading stats, where it had one for each thread. With tuber
+  0.32 a put names its own tube, so it needs no `use` before it. Older tubers
+  still work.
+- A job that finishes while tuber is away is deleted once it's back, however long
+  that takes, and isn't run again (tuber 0.31 and later). A worker that's waiting
+  to do that when it's told to stop is killed by Docker after its grace period.
+
 ## 1.31.0 — 2026-12-15
 
 Splat says so when one of its own recurring jobs has stopped because a run of it

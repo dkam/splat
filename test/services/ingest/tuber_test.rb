@@ -64,9 +64,7 @@ class Ingest::TuberTest < ActiveSupport::TestCase
     producer = Struct.new(:tubes).new({Ingest::Tuber::EVENTS_TUBE => tube})
 
     results = with_stub(Ingest::Tuber, :producer, -> { producer }) do
-      with_stub(Ingest::Tuber, :reset_producer!, -> {}) do
-        Ingest::Tuber.put_batch(Ingest::Tuber::EVENTS_TUBE, [{"a" => 1}, {"b" => 2}, {"c" => 3}])
-      end
+      Ingest::Tuber.put_batch(Ingest::Tuber::EVENTS_TUBE, [{"a" => 1}, {"b" => 2}, {"c" => 3}])
     end
 
     assert_equal [%w[{"a":1} {"b":2} {"c":3}], %w[{"b":2} {"c":3}]], sent,
@@ -85,9 +83,7 @@ class Ingest::TuberTest < ActiveSupport::TestCase
 
     error = assert_raises(EOFError) do
       with_stub(Ingest::Tuber, :producer, -> { producer }) do
-        with_stub(Ingest::Tuber, :reset_producer!, -> {}) do
-          Ingest::Tuber.put_batch(Ingest::Tuber::EVENTS_TUBE, [{"a" => 1}, {"b" => 2}, {"c" => 3}])
-        end
+        Ingest::Tuber.put_batch(Ingest::Tuber::EVENTS_TUBE, [{"a" => 1}, {"b" => 2}, {"c" => 3}])
       end
     end
 
@@ -96,35 +92,66 @@ class Ingest::TuberTest < ActiveSupport::TestCase
     assert_equal 1, error.in_doubt
   end
 
-  test "with_producer rebuilds the connection once after tuber drops, then succeeds" do
-    calls = 0
-    fresh = Object.new
-    producer = -> {
-      calls += 1
-      raise ::Tuber::NotConnected, "socket closed" if calls == 1
-      fresh
-    }
-
-    result = with_stub(Ingest::Tuber, :producer, producer) do
-      with_stub(Ingest::Tuber, :reset_producer!, -> {}) do
-        Ingest::Tuber.with_producer { |conn| conn }
+  # Closing the client over a dropped connection, or making another, would cut
+  # off the other threads using it.
+  test "every thread keeps the one client, through a dropped connection" do
+    with_client do |client, made|
+      calls = 0
+      result = Ingest::Tuber.with_producer do |conn|
+        raise EOFError, "end of file reached" if (calls += 1) == 1
+        conn
       end
-    end
 
-    assert_equal fresh, result, "should yield the rebuilt connection"
-    assert_equal 2, calls, "should retry exactly once on a dead socket"
+      assert_same client, result
+      assert_equal 2, calls
+      assert_equal [client] * 3, Array.new(3) { Thread.new { Ingest::Tuber.producer } }.map(&:value)
+      assert_equal 1, made.size
+      refute client.closed
+    end
   end
 
-  test "with_producer gives up (raises) if the rebuilt connection is also dead" do
-    resets = 0
-    assert_raises(::Tuber::NotConnected) do
-      with_stub(Ingest::Tuber, :producer, -> { raise ::Tuber::NotConnected, "still down" }) do
-        with_stub(Ingest::Tuber, :reset_producer!, -> { resets += 1 }) do
-          Ingest::Tuber.with_producer { |conn| conn }
+  test "with_producer raises if tuber can't be reached the second time either" do
+    with_client do |client, _made|
+      calls = 0
+      assert_raises(::Tuber::NotConnected) do
+        Ingest::Tuber.with_producer do
+          calls += 1
+          raise ::Tuber::NotConnected, "still down"
         end
       end
-    end
 
-    assert_equal 2, resets, "should reset on the initial failure and the retry, then stop"
+      assert_equal 2, calls
+      refute client.closed
+    end
+  end
+
+  # What config/puma.rb and Ingest::Supervisor call before they fork.
+  test "reset_producer! closes the client, and the next producer is a new one" do
+    with_client do |client, made|
+      Ingest::Tuber.producer
+      Ingest::Tuber.reset_producer!
+
+      assert client.closed
+      refute_same client, Ingest::Tuber.producer
+      assert_equal 2, made.size
+    end
+  end
+
+  private
+
+  FakeClient = Struct.new(:closed) do
+    def close = self.closed = true
+  end
+
+  # Yields the first client Ingest::Tuber makes, and a list of all it has made.
+  def with_client
+    first = FakeClient.new(false)
+    made = []
+    Ingest::Tuber.instance_variable_set(:@producer, nil)
+    with_stub(::Tuber, :new, ->(*) { (made << (made.empty? ? first : FakeClient.new(false))).last }) do
+      yield first, made
+    end
+  ensure
+    Ingest::Tuber.instance_variable_set(:@producer, nil)
   end
 end

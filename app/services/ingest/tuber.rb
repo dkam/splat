@@ -30,10 +30,10 @@ module Ingest
     # release, bury, touch: the first send's fate is unknown). With a tuber
     # after 0.30.0 a consumer's connection has a session, which keeps its jobs
     # over the reconnect, so there it repeats a delete or touch for a job it
-    # still holds. It gives up with NotConnected when tuber stays down — at
-    # which point the cached connection is holding a closed socket that never
-    # heals on its own. Consumers (TubeConsumer) and the producer helper below
-    # both key off this list to rebuild the connection.
+    # still holds, and waits as long as it takes to say so. Anything else gives
+    # up with NotConnected when tuber stays down, and the client reconnects by
+    # itself on the first command after tuber is back. TubeConsumer keys off
+    # this list to rebuild its connection, and #with_producer to try again.
     #
     # ETIMEDOUT is how a socket fails when tuber's host vanished without
     # closing it: the gem's TCP keepalive (on by default since 0.8) gives up
@@ -61,34 +61,37 @@ module Ingest
         ENV.fetch("TUBER_URL", "localhost:11330")
       end
 
-      # One producer client per thread. The gem serialises commands through
-      # an internal mutex, but a per-thread connection avoids contending Puma
-      # workers on the same socket.
+      # The one client every thread in the process puts and reads stats with.
+      # Each put reaches its own tube whatever the other threads are using, and
+      # the threads take turns (gem 0.21). Consumers need one each
+      # (#consumer_client), as a reserve keeps the connection until a job
+      # arrives.
       def producer
-        Thread.current[:ingest_tuber_producer] ||= ::Tuber.new(address)
+        @producer ||= ::Tuber.new(address)
       end
 
-      # Throw the per-thread connection away so the next #producer rebuilds it.
+      # Closes the client, before a fork: each process needs its own. Not for a
+      # dropped connection, which it heals by itself: the other threads are
+      # using it.
       def reset_producer!
-        Thread.current[:ingest_tuber_producer]&.close
+        @producer&.close
       rescue
         # Closing a dead socket can itself raise; we only care that it's gone.
       ensure
-        Thread.current[:ingest_tuber_producer] = nil
+        @producer = nil
       end
 
-      # Run a block against the per-thread producer, rebuilding the connection
-      # once if it turns out to be dead. Lets producers (web ingest puts, the
-      # scheduler, ActiveJob enqueues) transparently survive tuber restarting:
-      # one clean retry against a fresh connection, then the error propagates
-      # to the caller. Fail-fast, not a blocking wait — a web request must not
-      # hang on a down queue.
+      # Run a block against the producer, and once more if the connection turns
+      # out to be dead. Lets producers (web ingest puts, the scheduler,
+      # ActiveJob enqueues) transparently survive tuber restarting: one clean
+      # retry on the connection the client has made since, then the error
+      # propagates to the caller. Fail-fast, not a blocking wait — a web request
+      # must not hang on a down queue.
       def with_producer
         tries = 0
         begin
           yield producer
         rescue *CONNECTION_ERRORS
-          reset_producer!
           tries += 1
           retry if tries < 2
           raise
@@ -134,7 +137,7 @@ module Ingest
         results
       rescue *CONNECTION_ERRORS, ::Tuber::PutBatchFailure => e
         # The gem's #inserted covers only the attempt that raised, and an error
-        # it didn't tag (a rebuilt producer that couldn't connect) sent nothing.
+        # it didn't tag (a first client that couldn't connect) sent nothing.
         ::Tuber::PutBatchFailure.tag(e, results.to_a.dup, e.is_a?(::Tuber::PutBatchFailure) ? e.in_doubt : 0)
         raise
       end
