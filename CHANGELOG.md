@@ -15,7 +15,7 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
 ### Changed
 
-- The tuber gem is 0.22.0, and each process has one connection to tuber for
+- The tuber gem is 0.23.0, and each process has one connection to tuber for
   putting jobs and reading stats, where it had one for each thread. With tuber
   0.32 a put names its own tube, so it needs no `use` before it. Older tubers
   still work.
