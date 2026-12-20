@@ -92,6 +92,24 @@ class StorageStatsTest < ActiveSupport::TestCase
 
   # A table the deep pass hasn't counted yet can't be scaled into a total, and
   # counting it inline would reintroduce the full scan we just removed.
+  test "compression_estimate covers transactions' measurements, counting only rows with a blob" do
+    project = Project.create!(name: "Stats", slug: "stats", public_key: "stats-key")
+    20.times do |i|
+      project.transactions.create!(transaction_id: "stats-#{i}", transaction_name: "Things#show",
+        timestamp: Time.current, duration: 10,
+        measurements: {"query_analysis" => {"query_patterns" => {"SELECT * FROM things" * 20 => {"count" => i}}}})
+    end
+    # Half the table is from before compression: plain JSON, no blob.
+    Transaction.where(id: Transaction.order(:id).limit(10).select(:id)).update_all(measurements_blob: nil)
+
+    estimate = StorageStats.compression_estimate({"transactions" => 20}).find { it[:name] == "Transactions" }
+
+    assert estimate, "expected a Transactions compression estimate"
+    assert estimate[:ratio] > 1, "repetitive measurements should compress"
+    assert_operator estimate[:rows], :<, 20, "rows without a blob aren't counted as compressed"
+    assert estimate[:saved_bytes].positive?
+  end
+
   test "compression_estimate skips tables with no known row count" do
     SpanTree.create_from_tree!(project_id: 1, transaction_id: "t1", timestamp: Time.current,
       tree: {"spans" => []}, span_count: 1, spans_truncated: false)

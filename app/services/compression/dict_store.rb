@@ -64,6 +64,7 @@ module Compression
         case db
         when :issues_events then IssuesEventsDict
         when :logs then LogsDict
+        when :transactions_spans then TransactionsSpansDict
         else raise ArgumentError, "unknown compression db #{db.inspect}"
         end
       end

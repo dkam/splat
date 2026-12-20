@@ -12,6 +12,7 @@ module Compression
   #   "events:platform:python"    → events WHERE platform=python
   #   "events:project:42"         → events WHERE project_id=42
   #   "logs:platform:sentry"      → logs   WHERE source=sentry
+  #   "transactions"              → transactions' measurements_blob
   # REGISTRY maps the table to the DB it lives on plus the dict model scoped to
   # that DB — dict bytes and dict_id stay in the same file as the data. Logs
   # are the exception since ADR 0005: the rows are in day files and their
@@ -59,15 +60,21 @@ module Compression
     ISSUE_DAY_CAP = 200
     DICT_MAX_BYTES = 112_640      # zstd default
     GAIN_THRESHOLD = 0.10          # 10% — bottom of the user-stated range
+    RANDOM_ID_BATCH = 500          # ids per IN list for the :random_ids sampler
 
-    # table => { db:, record:, dict:, platform_column:, issue_column: }.
+    # table => { db:, record:, dict:, platform_column:, issue_column:,
+    # blob_column:, sampler: }.
     # platform_column is the SQL column a "table:platform:X" qualifier filters
-    # on (events segment by SDK platform; logs segment by source). issue_column,
-    # where the table has one, is what ISSUE_DAY_CAP counts rows by — logs have
-    # no issue, so their sample stays proportional.
+    # on (events segment by SDK platform; logs segment by source; transactions
+    # have none). issue_column, where the table has one, is what ISSUE_DAY_CAP
+    # counts rows by — logs have no issue, so their sample stays proportional.
+    # blob_column defaults to payload_blob. sampler :random_ids is for a table
+    # too big to sort at random (see #sample_by_random_ids).
     REGISTRY = {
       "events" => {db: :issues_events, record: "IssuesEventsRecord", dict: "Compression::IssuesEventsDict", platform_column: "platform", issue_column: "issue_id"},
-      "logs" => {db: :logs, record: "LogsRecord", dict: "Compression::LogsDict", platform_column: "source"}
+      "logs" => {db: :logs, record: "LogsRecord", dict: "Compression::LogsDict", platform_column: "source"},
+      "transactions" => {db: :transactions_spans, record: "TransactionsSpansRecord", dict: "Compression::TransactionsSpansDict",
+                         blob_column: "measurements_blob", sampler: :random_ids}
     }.freeze
 
     def perform(segment)
@@ -196,12 +203,16 @@ module Compression
       {train: train_n, eval: eval_n}
     end
 
-    # [payload_blob, dict_id] rows for stream_samples. Logs are a file per day
+    # [blob, dict_id] rows for stream_samples. Logs are a file per day
     # of ingest (ADR 0005), so they're an even share of SAMPLES from each day
     # file in the lookback window, shuffled together. The legacy logs database
     # isn't sampled: it stopped taking logs at the cutover.
     def sample(table, qualifier_sql, binds, since)
-      record = REGISTRY.fetch(table)[:record]
+      entry = REGISTRY.fetch(table)
+      record = entry[:record]
+      if entry[:sampler] == :random_ids
+        return sample_by_random_ids(table, record.constantize.connection, qualifier_sql, binds, since)
+      end
       unless record == "LogsRecord"
         return record.constantize.connection.exec_query(sample_sql(table, qualifier_sql), "DictTrainingJob sample", binds).rows
       end
@@ -223,14 +234,15 @@ module Compression
     # the partition sort stays small however many rows a flood left behind.
     def sample_sql(table, qualifier_sql, limit: SAMPLES)
       issue_column = REGISTRY.fetch(table)[:issue_column]
-      candidates = "FROM #{table} WHERE timestamp >= ? AND payload_blob IS NOT NULL #{qualifier_sql}"
+      blob = blob_column(table)
+      candidates = "FROM #{table} WHERE timestamp >= ? AND #{blob} IS NOT NULL #{qualifier_sql}"
 
       unless issue_column
-        return "SELECT payload_blob, dict_id #{candidates} ORDER BY RANDOM() LIMIT #{limit.to_i}"
+        return "SELECT #{blob}, dict_id #{candidates} ORDER BY RANDOM() LIMIT #{limit.to_i}"
       end
 
       <<~SQL.squish
-        SELECT payload_blob, dict_id
+        SELECT #{blob}, dict_id
           FROM #{table}
          WHERE id IN (
            SELECT id FROM (
@@ -246,6 +258,46 @@ module Compression
       SQL
     end
 
+    # Transactions run to millions of rows a week, and ORDER BY RANDOM() reads
+    # and sorts every one of them to keep SAMPLES. Their ids are nearly gap-free
+    # (retention deletes from the old end), so draw SAMPLES random ids between
+    # the window's first row and the newest and fetch those instead: index
+    # seeks, however big the table. A draw that lands on a row without a blob
+    # (written before compression) or outside the segment is simply a miss.
+    # Shuffled, because training fills from the front of the list and stops at
+    # TRAIN_MAX_BYTES: in id order it would only learn the oldest rows.
+    def sample_by_random_ids(table, conn, qualifier_sql, binds, since)
+      lo = conn.exec_query("SELECT id FROM #{table} WHERE timestamp >= ? ORDER BY timestamp LIMIT 1",
+        "DictTrainingJob window start", [since]).rows.dig(0, 0)
+      hi = conn.select_value("SELECT MAX(id) FROM #{table}")
+      return [] if lo.nil? || hi.nil? || hi < lo
+
+      span = hi - lo + 1
+      ids =
+        if span <= SAMPLES
+          (lo..hi).to_a
+        else
+          drawn = Set.new
+          drawn << lo + Random.rand(span) while drawn.size < SAMPLES
+          drawn.to_a
+        end
+
+      # NOT INDEXED keeps SQLite on the rowid lookups: given a project
+      # qualifier it otherwise reads the project's every row through the
+      # project_id index. No timestamp condition, for the same reason (every id
+      # is at or past the window's first row). binds is [since, *qualifier].
+      blob = blob_column(table)
+      ids.sort.each_slice(RANDOM_ID_BATCH).flat_map { |slice|
+        conn.exec_query(<<~SQL.squish, "DictTrainingJob sample", binds.drop(1)).rows
+          SELECT #{blob}, dict_id FROM #{table} NOT INDEXED
+           WHERE id IN (#{slice.map { Integer(it) }.join(",")})
+             AND #{blob} IS NOT NULL #{qualifier_sql}
+        SQL
+      }.shuffle
+    end
+
+    def blob_column(table) = REGISTRY.fetch(table).fetch(:blob_column, "payload_blob")
+
     # Translate a segment qualifier into a SQL fragment + bind. The "platform"
     # kind filters on the table's segmentation column (events → platform,
     # logs → source); the column name comes from REGISTRY, not user input.
@@ -258,7 +310,10 @@ module Compression
       _, kind, *value_parts = segment.to_s.split(":")
       value = value_parts.join(":")
       case kind
-      when "platform" then ["AND #{REGISTRY.fetch(table)[:platform_column]} = ?", value]
+      when "platform"
+        column = REGISTRY.fetch(table)[:platform_column] or
+          raise ArgumentError, "DictTrainingJob: #{table} has no platform segments (#{segment.inspect})"
+        ["AND #{column} = ?", value]
       when "project" then ["AND project_id = ?", Integer(value)]
       else
         raise ArgumentError, "DictTrainingJob: unknown segment qualifier #{kind.inspect} in #{segment.inspect}"

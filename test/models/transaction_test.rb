@@ -176,6 +176,83 @@ class TransactionTest < ActiveSupport::TestCase
     assert transaction.has_n_plus_one_queries?
   end
 
+  # ---- Compressed measurements ----
+
+  def query_payload(name = "UsersController#index")
+    breadcrumbs = 5.times.map { |i|
+      {"category" => "sql.active_record",
+       "data" => {"sql" => %(SELECT "users".* FROM "users" WHERE "users"."id" = #{i} LIMIT 1)}}
+    }
+    {"transaction" => name, "start_timestamp" => 1729238400.0, "timestamp" => 1729238400.5,
+     "measurements" => {"custom_metric" => {"value" => 42}},
+     "breadcrumbs" => {"values" => breadcrumbs}}
+  end
+
+  test "measurements are written as a zstd blob, not to the JSON column" do
+    transaction = Transaction.create_from_sentry_payload!("txn-blob", query_payload, @project)
+    row = Transaction.find(transaction.id)
+
+    refute_nil row.measurements_blob
+    assert_nil row[:measurements], "the plain JSON column stays empty"
+    assert_nil row.dict_id, "no dictionary trained yet: plain zstd"
+    assert_equal 42, row.measurement("custom_metric")
+    assert_equal 5, row.query_patterns.values.first["count"]
+    assert_equal %(SELECT "users".* FROM "users" WHERE "users"."id" = 0 LIMIT 1),
+      row.query_patterns.values.first["examples"].first
+  end
+
+  test "a row written before compression reads its plain JSON column" do
+    transaction = Transaction.create_from_sentry_payload!("txn-legacy-json", query_payload, @project)
+    transaction.update_columns(measurements_blob: nil, dict_id: nil,
+      measurements: {"query_analysis" => {"query_patterns" => {"SELECT ?" => {"count" => 7}}}})
+
+    legacy = Transaction.find(transaction.id)
+    assert_equal 7, legacy.query_patterns.dig("SELECT ?", "count")
+    assert_equal 1, legacy.unique_query_patterns
+  end
+
+  test "a row with neither blob nor JSON reads as empty measurements" do
+    transaction = Transaction.create_from_sentry_payload!("txn-no-measurements", query_payload, @project)
+    transaction.update_columns(measurements_blob: nil, dict_id: nil, measurements: nil)
+
+    row = Transaction.find(transaction.id)
+    assert_equal({}, row.measurements)
+    assert_equal({}, row.query_patterns)
+    assert_nil row.measurement("custom_metric")
+  end
+
+  test "rewriting a legacy row's measurements moves them into the blob" do
+    transaction = Transaction.create_from_sentry_payload!("txn-legacy-move", query_payload, @project)
+    transaction.update_columns(measurements_blob: nil, measurements: {"custom_metric" => {"value" => 1}})
+
+    legacy = Transaction.find(transaction.id)
+    legacy.update!(measurements: legacy.measurements.merge("other" => {"value" => 2}))
+
+    row = Transaction.find(transaction.id)
+    refute_nil row.measurements_blob
+    assert_nil row[:measurements], "the old JSON is cleared, not left beside the blob"
+    assert_equal 1, row.measurement("custom_metric")
+    assert_equal 2, row.measurement("other")
+  end
+
+  test "measurements use the active transactions dictionary" do
+    # zstd accepts a raw-content dictionary, enough to exercise the dict path
+    # without shelling out to `zstd --train`.
+    dict = Compression::TransactionsSpansDict.create!(segment: "transactions", version: 1,
+      dict: %({"query_analysis":{"query_patterns":{"SELECT "users".* FROM "users"}}}) * 20,
+      trained_at: Time.current, active: true)
+    Compression::DictStore.reset!
+
+    transaction = Transaction.create_from_sentry_payload!("txn-dict", query_payload, @project)
+    row = Transaction.find(transaction.id)
+
+    assert_equal dict.id, row.dict_id
+    assert_equal 42, row.measurement("custom_metric")
+    assert_equal 5, row.query_patterns.values.first["count"]
+  ensure
+    Compression::DictStore.reset!
+  end
+
   test "readers use stored keys on pre-slim fat-JSON rows" do
     # A row written before the measurements slim: promoted columns are set (as
     # ingest always did) AND the JSON still carries the redundant keys.
@@ -628,7 +705,7 @@ class TransactionTest < ActiveSupport::TestCase
     assert_empty transaction.measurements
   end
 
-  test "span_data is bounded — measurements is a plain, uncompressed column" do
+  test "span_data is bounded — compression doesn't cap what measurements carry" do
     payload = {
       "transaction" => "GET /fat",
       "start_timestamp" => 1729238400.0,

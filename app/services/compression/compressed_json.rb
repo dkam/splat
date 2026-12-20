@@ -1,6 +1,7 @@
 module Compression
-  # Concern that gives a model a JSON payload column transparently
-  # backed by `payload_blob BLOB` + `dict_id BIGINT NULL`.
+  # Concern that gives a model a JSON attribute transparently backed by a
+  # compressed blob column (`payload_blob BLOB` by default) + `dict_id BIGINT
+  # NULL`.
   #
   # Usage:
   #   class Event < IssuesEventsRecord
@@ -11,9 +12,24 @@ module Compression
   #       platform: :platform   # method that returns the segment key, or nil
   #   end
   #
-  # Reader is lazy: payload_blob is only decompressed on first access.
+  #   class Transaction < TransactionsSpansRecord
+  #     include Compression::CompressedJson
+  #     compressed_json :measurements,
+  #       db: :transactions_spans, table: "transactions",
+  #       blob: :measurements_blob,
+  #       fallback: :measurements   # the plain JSON column rows used to carry
+  #   end
+  #
+  # `fallback` names a column read when a row has no blob: rows written before
+  # the attribute was compressed keep their plain value there until retention
+  # takes them. Writes always go to the blob and clear it.
+  #
+  # Reader is lazy: the blob is only decompressed on first access.
   # Writer stashes the value in memory; the encode happens in a before_save,
   # so there's exactly one INSERT and no follow-up UPDATE.
+  #
+  # The reader and writer are defined in a module the model includes, so a
+  # model can wrap them and call super (Transaction turns nil into {}).
   module CompressedJson
     extend ActiveSupport::Concern
 
@@ -34,28 +50,32 @@ module Compression
     end
 
     class_methods do
-      def compressed_json(name, db:, table:, platform: nil)
+      def compressed_json(name, db:, table:, platform: nil, blob: :payload_blob, fallback: nil)
         self._compressed_json_config = {
-          name: name, db: db, table: table, platform: platform
+          name: name, db: db, table: table, platform: platform, blob: blob, fallback: fallback
         }
 
-        define_method(name) do
-          @_compressed_json_decoded ||= {}
-          return @_compressed_json_decoded[name] if @_compressed_json_decoded.key?(name)
-          @_compressed_json_decoded[name] =
-            if payload_blob.nil?
-              nil
-            else
-              Compression::Codec.decode_json(payload_blob, db: db, dict_id: dict_id)
-            end
-        end
+        accessors = Module.new do
+          define_method(name) do
+            @_compressed_json_decoded ||= {}
+            return @_compressed_json_decoded[name] if @_compressed_json_decoded.key?(name)
+            stored = self[blob]
+            @_compressed_json_decoded[name] =
+              if stored
+                Compression::Codec.decode_json(stored, db: db, dict_id: dict_id)
+              elsif fallback
+                self[fallback]
+              end
+          end
 
-        define_method("#{name}=") do |value|
-          @_compressed_json_decoded ||= {}
-          @_compressed_json_decoded[name] = value
-          @_compressed_json_pending ||= {}
-          @_compressed_json_pending[name] = true
+          define_method("#{name}=") do |value|
+            @_compressed_json_decoded ||= {}
+            @_compressed_json_decoded[name] = value
+            @_compressed_json_pending ||= {}
+            @_compressed_json_pending[name] = true
+          end
         end
+        include accessors
       end
     end
 
@@ -76,9 +96,10 @@ module Compression
         platform: platform_value
       )
 
-      self.payload_blob = value.nil? ? nil :
+      self[cfg[:blob]] = value.nil? ? nil :
         Compression::Codec.encode(value.to_json, db: cfg[:db], dict_id: chosen)
       self.dict_id = chosen
+      self[cfg[:fallback]] = nil if cfg[:fallback]
       pending[cfg[:name]] = false
     end
   end

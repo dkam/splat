@@ -3,6 +3,15 @@
 class Transaction < TransactionsSpansRecord
   include TransactionAnalytics
   include SentryAddressed
+  include Compression::CompressedJson
+
+  # Client measurements, query_patterns and span_data, zstd-compressed with a
+  # dictionary trained on this instance's own rows (DictTrainingJob segment
+  # "transactions"). Until the first one is promoted, rows are plain zstd.
+  # Older rows have no blob and keep their plain JSON in the measurements
+  # column, which the reader falls back to until retention takes them.
+  compressed_json :measurements, db: :transactions_spans, table: "transactions",
+    blob: :measurements_blob, fallback: :measurements
 
   def self.sentry_id_column = :transaction_id
 
@@ -25,10 +34,9 @@ class Transaction < TransactionsSpansRecord
   TRACE_DATA_HTTP_URL = %w[url.full http.url].freeze
   TRACE_DATA_PROMOTED = (TRACE_DATA_HTTP_METHOD + TRACE_DATA_HTTP_STATUS + TRACE_DATA_HTTP_URL).freeze
 
-  # What's left rides in the measurements JSON, which is a plain uncompressed
-  # column — unlike span trees, logs and events, which go through
-  # Compression::Codec. Nothing in the protocol caps contexts.trace.data, and
-  # an SDK is free to attach a serialized request body to it, so it is bounded
+  # What's left rides in the measurements JSON. Compression shrinks it but
+  # doesn't bound it: nothing in the protocol caps contexts.trace.data, and an
+  # SDK is free to attach a serialized request body to it, so it is bounded
   # here the way SQL text (MAX_SQL_LENGTH) and spans (SPAN_CAP) already are.
   # Real payloads carry a handful of short scalars; these ceilings only bite on
   # something that was going to be unreadable in a detail panel anyway.
@@ -207,13 +215,21 @@ class Transaction < TransactionsSpansRecord
     nil
   end
 
-  # ---- Accessors over the plain JSON columns. self[] bypasses any
-  # overridden reader and tolerates NULL → {}. ----
+  # ---- Accessors over the JSON. tags is a plain column (tag filters query it
+  # in SQL); measurements is the compressed attribute above. Both read NULL
+  # as {}. ----
   def tags = self[:tags] || {}
-  def measurements = self[:measurements] || {}
+  def measurements = super || {}
   def tag(key) = tags[key]
   def measurement(key) = measurements.dig(key, "value")
   def query_analysis = measurements["query_analysis"] || {}
+
+  # The plain JSON column cast each assignment through JSON (ActiveRecord's
+  # Json type does), so a record read back string keys before it was ever
+  # reloaded. SpanAnalyzer hands over symbol keys; keep the round trip.
+  def measurements=(value)
+    super(value.nil? ? nil : JSON.parse(value.to_json))
+  end
 
   # Attributes the client attached to the transaction's own span, minus the
   # ones promoted to columns. Empty for a Rails client, which has no

@@ -167,4 +167,107 @@ class Compression::DictTrainingJobTest < ActiveSupport::TestCase
 
     assert_equal 60, types["DailyError"]
   end
+
+  # ---- Transactions' measurements ----
+
+  # n transactions whose measurements look like ingest's: a few SQL patterns,
+  # each with one example carrying its literals.
+  def seed_transactions(n, at: Time.current)
+    tables = %w[users posts comments tags links]
+    n.times.map do |i|
+      patterns = tables.to_h { |t|
+        [%(SELECT "#{t}".* FROM "#{t}" WHERE "#{t}"."id" = ? LIMIT ?),
+          {"count" => 1 + (i % 3), "distinct_count" => 1, "total_time_ms" => 0.4 + i,
+           "examples" => [%(SELECT "#{t}".* FROM "#{t}" WHERE "#{t}"."id" = #{i * 7} LIMIT 1 /*action='show'*/)]}]
+      }
+      @project.transactions.create!(transaction_id: "tx-#{SecureRandom.hex(8)}", transaction_name: "Things#show",
+        timestamp: at, duration: 10, measurements: {"query_analysis" => {"query_patterns" => patterns}})
+    end
+  end
+
+  def sample_transactions(since: Compression::DictTrainingJob::LOOKBACK_DAYS.days.ago)
+    Compression::DictTrainingJob.new.send(:sample, "transactions", "", [since], since)
+  end
+
+  test "trains and promotes a first dictionary for transactions" do
+    seed_transactions(150)
+
+    result = nil
+    assert_difference -> { Compression::TransactionsSpansDict.where(segment: "transactions", active: true).count }, 1 do
+      result = Compression::DictTrainingJob.new.perform("transactions")
+    end
+
+    # The run is logged beside the dictionary, in the transactions database.
+    run = Compression::TransactionsSpansDict.connection.exec_query(
+      "SELECT * FROM dictionary_training_runs ORDER BY id DESC LIMIT 1"
+    ).first
+    assert_equal "transactions", run["segment"]
+    assert_equal 1, run["promoted"]
+    assert_operator result[:candidate_ratio], :<, 1.0
+
+    # And the next transaction is written with it.
+    Compression::DictStore.reset!
+    txn = seed_transactions(1).first
+    assert_equal Compression::TransactionsSpansDict.find_by(active: true).id, txn.reload.dict_id
+    assert_equal 5, txn.query_patterns.size
+  ensure
+    Compression::DictStore.reset!
+  end
+
+  test "the transactions sample skips rows written before compression" do
+    seed_transactions(30)
+    Transaction.where(id: Transaction.order(:id).limit(10).select(:id)).update_all(measurements_blob: nil)
+
+    rows = sample_transactions
+
+    assert_equal 20, rows.size
+    assert rows.all? { |(blob, _dict_id)| blob }
+  end
+
+  test "the transactions sample draws random ids from the window, not every row" do
+    seed_transactions(5, at: 10.days.ago)
+    recent = seed_transactions(40)
+
+    rows = with_const(Compression::DictTrainingJob, :SAMPLES, 15) { sample_transactions }
+
+    assert_operator rows.size, :<=, 15
+    assert_operator rows.size, :>, 0
+    blobs = recent.map { |t| Transaction.find(t.id).measurements_blob }
+    assert rows.all? { |(blob, _)| blobs.include?(blob) }, "only rows from the lookback window"
+  end
+
+  test "the transactions sample looks rows up by id, even for a project segment" do
+    # A project_id index would otherwise read the project's every row, which on
+    # a big instance is most of the table. SQLite has no statistics here and
+    # guesses a table's size from its b-tree, so the plan only flips on a table
+    # with some bulk to it; a few thousand rows is enough.
+    blob = Compression::Codec.encode(%({"query_analysis":{}}), db: :transactions_spans, dict_id: nil)
+    now = Time.current
+    Transaction.insert_all!(Array.new(3000) { |i|
+      {project_id: @project.id, transaction_id: "bulk-#{i}", transaction_name: "Bulk#show", timestamp: now,
+       duration: 1, measurements_blob: blob, created_at: now, updated_at: now}
+    })
+    queries = []
+    callback = ->(*, payload) { queries << payload if payload[:name] == "DictTrainingJob sample" }
+    since = 7.days.ago
+    job = Compression::DictTrainingJob.new
+    qualifier_sql, bind = job.send(:segment_qualifier, "transactions", "transactions:project:#{@project.id}")
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+      job.send(:sample, "transactions", qualifier_sql, [since, bind], since)
+    end
+
+    refute_empty queries
+    queries.each do |q|
+      plan = Transaction.connection.exec_query("EXPLAIN QUERY PLAN #{q[:sql]}", "plan", [bind]).rows.map(&:last).join("\n")
+      assert_match(/USING INTEGER PRIMARY KEY/, plan)
+      refute_match(/USING (COVERING )?INDEX/, plan)
+    end
+  end
+
+  test "transactions have no platform segments" do
+    error = assert_raises(ArgumentError) do
+      Compression::DictTrainingJob.new.send(:segment_qualifier, "transactions", "transactions:platform:ruby")
+    end
+    assert_match(/no platform segments/, error.message)
+  end
 end

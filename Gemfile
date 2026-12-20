@@ -65,6 +65,10 @@ gem "brotli", ">= 0.9.1"
 # Zstandard compression support for Sentry envelopes
 gem "zstd-ruby"
 
+# The transaction page's CSV download. A bundled gem since Ruby 3.4, so Bundler
+# has to be told about it.
+gem "csv", require: false
+
 # Add HTTP asset caching/compression and X-Sendfile acceleration to Puma [https://github.com/basecamp/thruster/]
 gem "thruster", require: false
 

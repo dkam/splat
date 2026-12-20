@@ -28,7 +28,8 @@ class StorageStats
   # "collected N ago" data the view already renders, never a crash.
   CACHE_KEY = "storage_stats/snapshot/v#{SNAPSHOT_SCHEMA}"
 
-  # Compressed payload tables: [ui label, AR base class, codec db, table].
+  # Compressed payload tables: [ui label, AR base class, codec db, table,
+  # blob column (payload_blob unless given)].
   # Defined on the class (not in `class << self`) so the settings view can
   # reference StorageStats::COMPRESSION_SAMPLE; internal singleton methods still
   # resolve the bare constants via lexical nesting.
@@ -38,7 +39,11 @@ class StorageStats
     # Spans: one plain-zstd blob per transaction (span_trees). dict_id is nil
     # (no trained dict yet), so Compression::Codec falls back to plain zstd —
     # same code path, no DictStore needed for this DB.
-    ["Spans", "TransactionsSpansRecord", :transactions_spans, "span_trees"]
+    ["Spans", "TransactionsSpansRecord", :transactions_spans, "span_trees"],
+    # Transactions: the measurements JSON, with a dictionary once one is
+    # trained. Rows from before it was compressed have no blob; the sample's
+    # share of rows with one scales the row count (see compression_estimate).
+    ["Transactions", "TransactionsSpansRecord", :transactions_spans, "transactions", "measurements_blob"]
   ].freeze
 
   # Rows to decode per table to estimate the compression ratio. A few hundred
@@ -59,7 +64,8 @@ class StorageStats
   # [ui label, dict AR model, AR base class (for the runs table connection)].
   DICTIONARIES = [
     ["Events", "Compression::IssuesEventsDict", "IssuesEventsRecord"],
-    ["Logs", "Compression::LogsDict", "LogsCatalogRecord"]
+    ["Logs", "Compression::LogsDict", "LogsCatalogRecord"],
+    ["Transactions", "Compression::TransactionsSpansDict", "TransactionsSpansRecord"]
   ].freeze
 
   # How many recent training runs to keep per DB in the snapshot.
@@ -275,7 +281,7 @@ class StorageStats
     # deep pass; a table missing from it is skipped rather than counted inline,
     # since COUNT(*) here would undo the point of the cheap sampling.
     def compression_estimate(table_rows = {})
-      COMPRESSED.filter_map do |label, base_name, db, table|
+      COMPRESSED.filter_map do |label, base_name, db, table, blob = "payload_blob"|
         total_rows = table_rows[table]
         next if total_rows.nil? || total_rows.zero?
 
@@ -285,9 +291,9 @@ class StorageStats
           # just after midnight.
           shards = Logs::DayFiles.shards
           shard = shards.find { !it.legacy? && it.day < Logs::DayFiles.today } || shards.first
-          shard ? shard.with { LogsRecord.with_connection { |conn| sample_rows(conn, table) } } : []
+          shard ? shard.with { LogsRecord.with_connection { |conn| sample_rows(conn, table, blob) } } : []
         else
-          sample_rows(base_name.constantize.connection, table)
+          sample_rows(base_name.constantize.connection, table, blob)
         end
         next if sample.empty?
 
@@ -306,7 +312,7 @@ class StorageStats
         end
         next if counted.zero? || compressed.zero?
 
-        # The sample is taken without filtering on payload_blob, so the share of
+        # The sample is taken without filtering on the blob, so the share of
         # sampled rows that carried one scales the row count into a blob count —
         # what COUNT(*) WHERE payload_blob IS NOT NULL used to answer exactly.
         with_blob = sample.count { |r| r["blob"] }
@@ -432,13 +438,13 @@ class StorageStats
     # Up to COMPRESSION_SAMPLE rows, gathered as COMPRESSION_ANCHORS short runs
     # starting at random rowids (see COMPRESSION_ANCHORS for why not
     # ORDER BY RANDOM()). Rows are returned unfiltered — callers need the share
-    # carrying a payload_blob, not just the blobs themselves.
+    # carrying a blob, not just the blobs themselves.
     #
     # Retention deletes leave holes in the rowid space, so an anchor can land in
     # a gap; `id >= anchor` walks forward to the next live row, which is why
     # this samples rows rather than ids. Anchors near the top of the range
     # return short runs; that costs a few samples, not representativeness.
-    def sample_rows(conn, table)
+    def sample_rows(conn, table, blob = "payload_blob")
       lo = conn.select_value("SELECT MIN(id) FROM #{table}")
       hi = conn.select_value("SELECT MAX(id) FROM #{table}")
       return [] if lo.nil? || hi.nil?
@@ -449,7 +455,7 @@ class StorageStats
       COMPRESSION_ANCHORS.times.flat_map do
         anchor = lo.to_i + Random.rand(span)
         conn.select_all(<<~SQL).to_a
-          SELECT payload_blob AS blob, dict_id FROM #{table}
+          SELECT #{blob} AS blob, dict_id FROM #{table}
           WHERE id >= #{anchor}
           ORDER BY id LIMIT #{per_anchor}
         SQL

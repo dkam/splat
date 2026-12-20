@@ -401,14 +401,10 @@ class SplatMcpTools
   # spot the biggest uncompressed table in the system.
   #
   # `spans` is legacy-only (frozen at the 1.7.0 span_trees cutover) and ages
-  # out with retention. `transactions` stays plain-JSON by design: a
-  # measurements_blob compression was drafted and rejected in favor of
-  # slimming what gets written (query_patterns only, one example per
-  # pattern — the rest was redundant with promoted columns). Rows from
-  # before the slim carry the fat JSON until retention ages them out, so
-  # this table's size overstates the steady state until then.
+  # out with retention. `transactions` isn't listed: its measurements are a
+  # compressed segment now, and the rows written before that, still plain
+  # JSON, age out with retention too.
   UNCOMPRESSED_TABLES = {
-    "transactions" => "Transactions (plain-JSON measurements, slimmed at ingest)",
     "spans" => "Spans (legacy, frozen at 1.7.0 cutover)"
   }.freeze
 

@@ -114,7 +114,7 @@ class TransactionsController < ApplicationController
         csv << ["Query Patterns Details"]
         csv << ["Pattern", "Count", "Example Query"]
         @transaction.query_patterns.each do |pattern, data|
-          csv << [pattern, data[:count], data[:examples]&.first&.truncate(200) || "N/A"]
+          csv << [pattern, data["count"], data["examples"]&.first&.truncate(200) || "N/A"]
         end
       end
 
