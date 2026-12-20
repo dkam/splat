@@ -37,6 +37,13 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
   backfill. The file won't shrink, but SQLite reuses the pages they free, so it
   stops growing for a while.
 
+### Fixed
+
+- The CSV download on a transaction's page works again. `csv` hasn't been a
+  default gem since Ruby 3.4, so the download raised on every request. Its query
+  patterns also carry their count and example now; those columns were always
+  blank.
+
 ## 1.31.0 — 2026-12-15
 
 Splat says so when one of its own recurring jobs has stopped because a run of it

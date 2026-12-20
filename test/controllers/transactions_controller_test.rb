@@ -25,6 +25,20 @@ class TransactionsControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "the CSV export carries each query pattern's count and example" do
+    txn = @project.transactions.create!(transaction_id: SecureRandom.hex(16),
+      transaction_name: "CsvController#show", timestamp: Time.current, duration: 12, query_count: 3,
+      measurements: {"query_analysis" => {"query_patterns" => {
+        "SELECT * FROM books WHERE id = ?" => {"count" => 3, "examples" => ["SELECT * FROM books WHERE id = 7"]}
+      }}})
+
+    get project_transaction_url(@project.slug, txn, format: :csv)
+
+    assert_response :success
+    row = CSV.parse(response.body).find { it.first == "SELECT * FROM books WHERE id = ?" }
+    assert_equal ["SELECT * FROM books WHERE id = ?", "3", "SELECT * FROM books WHERE id = 7"], row
+  end
+
   test "show lists the errors thrown during the request" do
     trace = "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
     txn = @project.transactions.create!(
