@@ -4,6 +4,12 @@ module SentryProtocol
   class EnvelopeProcessor
     class InvalidEnvelope < StandardError; end
 
+    # json 3 rejects a repeated key by default. What SDKs and collectors send
+    # isn't ours to fix, and json 2 kept the last value, so every parse of what
+    # they send keeps doing that (the store and OTLP endpoints use this too):
+    # otherwise an event with one repeated key is dropped as not JSON.
+    JSON_OPTIONS = {allow_duplicate_key: true}.freeze
+
     # Housekeeping jobs carry no actionable perf data and tend to ship
     # oversized SQL breadcrumbs (e.g. SolidCable INSERTs of broadcast HTML).
     HOUSEKEEPING_TRANSACTION_PREFIXES = %w[
@@ -103,7 +109,7 @@ module SentryProtocol
     end
 
     def parse_header(line)
-      header = JSON.parse(line)
+      header = JSON.parse(line, **JSON_OPTIONS)
       raise InvalidEnvelope, "Header is not an object: #{line.truncate(100)}" unless header.is_a?(Hash)
 
       header.with_indifferent_access
@@ -137,7 +143,7 @@ module SentryProtocol
     # JSON items (events, transactions, logs, check-ins) as hashes; anything
     # else — an attachment, or JSON that doesn't parse — as the raw bytes.
     def parse_payload(payload)
-      parsed = JSON.parse(payload)
+      parsed = JSON.parse(payload, **JSON_OPTIONS)
       parsed.is_a?(Hash) ? parsed.with_indifferent_access : parsed
     rescue JSON::ParserError
       payload

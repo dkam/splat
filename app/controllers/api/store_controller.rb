@@ -11,7 +11,7 @@ class Api::StoreController < Api::EnvelopesController
 
   def envelope(body)
     json = decoded(body)
-    event = JSON.parse(json)
+    event = JSON.parse(json, **SentryProtocol::EnvelopeProcessor::JSON_OPTIONS)
     raise Ingest::Decompression::Unreadable, "store: not a JSON object" unless event.is_a?(Hash)
 
     @event_id = event["event_id"].presence || SecureRandom.hex(16)

@@ -227,6 +227,19 @@ class SentryProtocol::EnvelopeProcessorTest < ActiveSupport::TestCase
     assert_not processor.process
   end
 
+  # json 3 rejects a repeated key unless told otherwise. SDKs aren't ours to
+  # fix, so the last value wins, as it did on json 2.
+  test "accepts a repeated key in a header or a payload, keeping the last value" do
+    payload = %({"message":"first","message":"second","level":"error"})
+    body = %({"event_id":"#{EVENT_ID}","event_id":"#{EVENT_ID}"}\n) +
+      %({"type":"event","length":#{payload.bytesize}}\n#{payload}\n)
+
+    queued = queued_events(body)
+
+    assert_equal 1, queued.size
+    assert_equal "second", queued.first["message"]
+  end
+
   test "processes transaction items" do
     envelope_body = build_envelope(
       event_id: "txn123",

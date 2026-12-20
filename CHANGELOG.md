@@ -36,6 +36,15 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
   Older rows keep their plain JSON and age out with retention; there's no
   backfill. The file won't shrink, but SQLite reuses the pages they free, so it
   stops growing for a while.
+- Every gem is on its latest release, save marcel (Active Storage holds it at
+  1.x) and rubocop with rubocop-performance (standard pins them). That clears
+  four advisories the audit started failing on after 1.31.0, two in
+  action_text-trix (GHSA-9r93-g3mq-3hqw, GHSA-gvfx-pgvh-w672) and two in crass
+  (GHSA-cpc4-vxpc-8mf7, GHSA-r354-rvfx-wqvc). All four are in HTML and CSS
+  sanitizing, which none of Splat's pages use.
+- json is 3.3, which rejects a key repeated in one object. Envelopes, the store
+  endpoint and OTLP logs still take the last value, as json 2 did, so an SDK
+  that repeats a key doesn't lose the event.
 
 ### Fixed
 

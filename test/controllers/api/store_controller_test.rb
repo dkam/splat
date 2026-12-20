@@ -20,6 +20,16 @@ class Api::StoreControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Card 4412 declined", queued.first[1][:payload]["message"]
   end
 
+  # json 3 rejects a repeated key unless told otherwise; the last value wins,
+  # as it did on json 2.
+  test "queues an event with a repeated key, keeping the last value" do
+    json = @event.to_json.sub('"level":"error"', '"level":"warning","level":"error"')
+    queued = capture_tuber_puts { post_store(json) }
+
+    assert_response :success
+    assert_equal "error", queued.first[1][:payload]["level"]
+  end
+
   # raven-ruby: Base64.strict_encode64(Zlib::Deflate.deflate(json)).
   test "reads an event sent as base64 of zlib, as the raven clients sent it" do
     queued = capture_tuber_puts { post_store(Base64.strict_encode64(Zlib::Deflate.deflate(@event.to_json))) }

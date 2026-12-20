@@ -32,6 +32,21 @@ class Api::OtlpLogsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # json 3 rejects a repeated key unless told otherwise; collectors aren't ours
+  # to fix, so the batch is queued as it was on json 2.
+  test "queues a batch with a repeated key" do
+    Setting.instance.update!(store_logs: true)
+    body = @payload.to_json.sub('"severityNumber":9', '"severityNumber":5,"severityNumber":9')
+    with_tuber_stub do |calls|
+      post "/v1/logs", params: body,
+        headers: {"Content-Type" => "application/json", "Authorization" => "Bearer #{@project.public_key}"}
+      assert_response :success
+
+      logs_puts = calls.select { |args, _| args.first == Ingest::Tuber::LOGS_TUBE }
+      assert_equal 1, logs_puts.size
+    end
+  end
+
   # sentry-rails reads request.params after every traced action, and Rails
   # can't parse a gzipped body as JSON, so the logs were queued and the
   # collector told 400. Production traces /v1/logs at 100%; pg01's collector
