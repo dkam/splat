@@ -11,7 +11,18 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
-## Unreleased
+## 1.32.0 — 2026-12-20
+
+Transactions' measurements are compressed, the CSV download on a transaction's
+page works again, and every gem is up to date. One migration, on the
+transactions database; no new variables.
+
+Upgrading: the web container runs the migration as it starts, and the worker
+doesn't wait for it. A worker process that writes a transaction before the
+migration keeps the old columns, and fails every transaction after that until
+it's restarted. Pause the transactions tube for a few minutes across the
+upgrade (`tuber-cli pause --delay 300 splat.transactions`), or restart the
+worker once the web container is up.
 
 ### Changed
 
@@ -34,8 +45,11 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 - A migration on the transactions database adds two nullable columns and the
   dictionary tables. It only edits the schema, so it's instant on a big file.
   Older rows keep their plain JSON and age out with retention; there's no
-  backfill. The file won't shrink, but SQLite reuses the pages they free, so it
-  stops growing for a while.
+  backfill. The file shrinks as they go: retention's nightly vacuum gives back
+  the pages each day's deletes free, and the day's new rows need far fewer. On
+  Booko's instance that should be about 2 GB a night, the transactions
+  database going from 122 GB to around 60 GB once the 30-day window has turned
+  over.
 - Every gem is on its latest release, save marcel (Active Storage holds it at
   1.x) and rubocop with rubocop-performance (standard pins them). That clears
   four advisories the audit started failing on after 1.31.0, two in

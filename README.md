@@ -419,7 +419,7 @@ Splat stores everything in SQLite — there is no separate analytics engine to o
 |---|---|---|
 | **primary** | `storage/production.sqlite3` | Application data — projects, settings, releases, OIDC sessions |
 | **issues_events** | `storage/production_issues_events.sqlite3` | Error issues and their raw events |
-| **transactions_spans** | `storage/production_transactions_spans.sqlite3` | APM transactions, span trees, and the rolled-up performance aggregates |
+| **transactions_spans** | `storage/production_transactions_spans.sqlite3` | APM transactions (zstd-compressed measurements), span trees, and the rolled-up performance aggregates; the measurements' compression dictionaries are kept in it too |
 | **logs** | `storage/log_days/YYYY-MM-DD.sqlite3`, one per day of ingest, and `storage/production_logs_catalog.sqlite3` | Structured logs (zstd-compressed bodies, promoted query columns, FTS index), each day's in its own file; the catalog holds the compression dictionaries they share ([ADR 0005](docs/decisions/0005-logs-day-files.md)) |
 
 (Two further Solid-backed databases — `production_cache.sqlite3` and `production_cable.sqlite3` — hold Solid Cache and Solid Cable data.)
@@ -734,7 +734,7 @@ dbs:
 
 Restore all critical databases from (roughly) the same point in time. The issues/events, transactions/spans, and logs databases reference project IDs in the primary database, so wildly mismatched restore points leave rows pointing at projects that don't exist yet. There's no cross-file transaction to preserve, so second-level alignment is fine — just don't mix a week-old primary with today's events.
 
-The zstd compression dictionaries for event payloads are stored in the same database file as the events, so a restored issues/events file is readable on its own. Log payloads decode against the dictionaries in the logs catalog, so restore it with the day files.
+The zstd compression dictionaries for event payloads and transactions' measurements are stored in the same database file as the rows they compress, so a restored issues/events or transactions/spans file is readable on its own. Log payloads decode against the dictionaries in the logs catalog, so restore it with the day files.
 
 ## Model Context Protocol (MCP) Integration
 
