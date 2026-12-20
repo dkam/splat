@@ -22,6 +22,20 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 - A job that finishes while tuber is away is deleted once it's back, however long
   that takes, and isn't run again (tuber 0.31 and later). A worker that's waiting
   to do that when it's told to stop is killed by Docker after its grace period.
+- Transactions' measurements are zstd-compressed, as events' and logs' payloads
+  are. On Booko's instance they were ~4.5 KB a row, nearly all of it the query
+  patterns with their examples, and ~90% of the 80 GB `transactions` table. A
+  dictionary trained on the instance's own rows took a sample of 2,000 from
+  5,045 to 370 bytes a row (13.7×). No dictionary ships with Splat, since one
+  holds the text it was trained on: new rows are plain zstd (5.8×) until the
+  nightly dictionary run trains and promotes the first, usually the first night
+  after the deploy. It shows on the settings page and in `get_status` with the
+  others.
+- A migration on the transactions database adds two nullable columns and the
+  dictionary tables. It only edits the schema, so it's instant on a big file.
+  Older rows keep their plain JSON and age out with retention; there's no
+  backfill. The file won't shrink, but SQLite reuses the pages they free, so it
+  stops growing for a while.
 
 ## 1.31.0 — 2026-12-15
 

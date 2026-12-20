@@ -513,7 +513,9 @@ module Mcp
            indexes: [{name: "index_transactions_on_duration", bytes: 3_900_000_000},
              {name: "index_transactions_on_project_id_and_environment", bytes: 3_100_000_000}]},
           {name: "span_trees", row_estimate: 4_353_596, table_bytes: 13_000_000_000,
-           index_bytes: 600_000_000, total_bytes: 13_600_000_000, indexes: []}
+           index_bytes: 600_000_000, total_bytes: 13_600_000_000, indexes: []},
+          {name: "spans", row_estimate: 1_000, table_bytes: 400_000,
+           index_bytes: 100_000, total_bytes: 500_000, indexes: []}
         ]}],
         compression: [{name: "Spans", rows: 4_353_596, sample: 500, ratio: 11.0,
                        stored_bytes: 10_100_000_000, original_bytes: 111_100_000_000,
@@ -540,7 +542,9 @@ module Mcp
       # The configured window, which the observed data span can't reveal.
       assert_match(/### Retention settings \(configured\)/, text)
       # An uncompressed table is named as such rather than silently absent.
-      assert_match(/Transactions \(plain-JSON measurements, slimmed at ingest\).*not compressed/, text)
+      assert_match(/Spans \(legacy, frozen at 1\.7\.0 cutover\).*not compressed/, text)
+      # Transactions' measurements are a compressed segment, not flagged.
+      refute_match(/Transactions.*not compressed/, text)
       # Table sizes carry the deep pass's timestamp, not the 15-min one.
       assert_match(/\*\*Table sizes from:\*\* 2026-07-16T03:00:00Z/, text)
     end

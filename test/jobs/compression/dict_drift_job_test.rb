@@ -16,6 +16,17 @@ class Compression::DictDriftJobTest < ActiveSupport::TestCase
     assert_includes fanned, "logs:platform:sentry"
   end
 
+  test "fans out transactions before they have a dictionary" do
+    # Transactions aren't seeded with one: the first comes from training.
+    fanned = []
+    with_stub(Ingest::Tuber, :put, ->(tube, body, **) { fanned << body["args"].first }) do
+      Compression::DictDriftJob.new.perform
+    end
+
+    assert_includes fanned, "transactions"
+    assert_equal fanned.uniq, fanned, "each segment once"
+  end
+
   test "training job registry resolves the logs segment to the logs db" do
     # segment_qualifier maps the "platform" qualifier onto the table's column —
     # source for logs, platform for events.

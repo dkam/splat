@@ -6,10 +6,11 @@
 # backreferences).
 #
 # Encode/decode go through Compression::Codec directly — NOT the CompressedJson
-# concern, which routes through the events/logs-only DictChooser. With dict_id nil
-# the codec uses plain zstd and never touches DictStore, so this DB needs no
-# compression_dictionaries tables. The nullable dict_id column is reserved for a
-# future hand-trained spans dictionary (seeded like events/logs).
+# concern, which picks a dictionary through DictChooser. With dict_id nil the
+# codec uses plain zstd and never touches DictStore. This DB has had
+# compression_dictionaries since transactions' measurements were compressed, so
+# the nullable dict_id column could take a trained spans dictionary
+# (a span_trees entry in DictTrainingJob::REGISTRY) if one is ever worth it.
 class SpanTree < TransactionsSpansRecord
   DB = :transactions_spans
 
