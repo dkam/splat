@@ -30,7 +30,7 @@ class Api::OtlpLogsController < ApplicationController
       return render json: {partialSuccess: {}}, status: :ok
     end
 
-    payload = JSON.parse(decompressed_body)
+    payload = JSON.parse(decompressed_body, **SentryProtocol::EnvelopeProcessor::JSON_OPTIONS)
 
     # Big collector batches are split so each tuber job stays under the tube's
     # max job size (Logs::OtlpChunker). Anything still too big — a single
