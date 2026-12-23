@@ -857,7 +857,7 @@ class SplatMcpServer
       },
       {
         name: "search_logs",
-        description: "Search structured logs (from Sentry Logs or OTLP) by level, logger, trace, environment, or full-text query over the message and attributes. Covers every project on this instance unless you pass `project`; results are prefixed with the project name.",
+        description: "Search structured logs (from Sentry Logs or OTLP) by level, logger, trace, environment, or full-text query over the message and attributes. Covers every project on this instance unless you pass `project`; results are prefixed with the project name. A message over #{SplatMcpTools::LOG_LINE_CHARS} characters is shown without its middle; get_log shows more of it.",
         inputSchema: {
           type: "object",
           properties: {
@@ -903,7 +903,7 @@ class SplatMcpServer
       },
       {
         name: "get_log",
-        description: "Get a single log record by its log_id, including decompressed attributes",
+        description: "Get a single log record by its log_id, including decompressed attributes. A message or attribute over #{Logs::Shorten::MAX_BODY_CHARS} characters is shown without its middle.",
         inputSchema: {
           type: "object",
           properties: {
@@ -917,7 +917,7 @@ class SplatMcpServer
       },
       {
         name: "get_trace_logs",
-        description: "Get all log records sharing a trace_id, oldest first — ties logs to a transaction/trace",
+        description: "Get all log records sharing a trace_id, oldest first — ties logs to a transaction/trace. Long messages are shortened as in search_logs.",
         inputSchema: {
           type: "object",
           properties: {

@@ -13,6 +13,7 @@ module Compression
   #   "events:project:42"         → events WHERE project_id=42
   #   "logs:platform:sentry"      → logs   WHERE source=sentry
   #   "transactions"              → transactions' measurements_blob
+  #   "span_trees"                → span_trees' payload_blob
   # REGISTRY maps the table to the DB it lives on plus the dict model scoped to
   # that DB — dict bytes and dict_id stay in the same file as the data. Logs
   # are the exception since ADR 0005: the rows are in day files and their
@@ -66,7 +67,7 @@ module Compression
     # blob_column:, sampler: }.
     # platform_column is the SQL column a "table:platform:X" qualifier filters
     # on (events segment by SDK platform; logs segment by source; transactions
-    # have none). issue_column, where the table has one, is what ISSUE_DAY_CAP
+    # and span trees have none). issue_column, where the table has one, is what ISSUE_DAY_CAP
     # counts rows by — logs have no issue, so their sample stays proportional.
     # blob_column defaults to payload_blob. sampler :random_ids is for a table
     # too big to sort at random (see #sample_by_random_ids).
@@ -74,7 +75,9 @@ module Compression
       "events" => {db: :issues_events, record: "IssuesEventsRecord", dict: "Compression::IssuesEventsDict", platform_column: "platform", issue_column: "issue_id"},
       "logs" => {db: :logs, record: "LogsRecord", dict: "Compression::LogsDict", platform_column: "source"},
       "transactions" => {db: :transactions_spans, record: "TransactionsSpansRecord", dict: "Compression::TransactionsSpansDict",
-                         blob_column: "measurements_blob", sampler: :random_ids}
+                         blob_column: "measurements_blob", sampler: :random_ids},
+      "span_trees" => {db: :transactions_spans, record: "TransactionsSpansRecord", dict: "Compression::TransactionsSpansDict",
+                       sampler: :random_ids}
     }.freeze
 
     def perform(segment)
@@ -258,7 +261,7 @@ module Compression
       SQL
     end
 
-    # Transactions run to millions of rows a week, and ORDER BY RANDOM() reads
+    # Transactions (and their span trees) run to millions of rows a week, and ORDER BY RANDOM() reads
     # and sorts every one of them to keep SAMPLES. Their ids are nearly gap-free
     # (retention deletes from the old end), so draw SAMPLES random ids between
     # the window's first row and the newest and fetch those instead: index

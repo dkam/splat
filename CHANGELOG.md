@@ -11,6 +11,33 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## Unreleased
+
+### Changed
+
+- A log message is stored up to 16,384 characters. A longer one loses its middle,
+  with a note of how much, and keeps its start and its end, where a SQL
+  statement has the comment naming what ran it. Postgres logs a slow query with
+  the whole statement, and on Booko's instance one with 30,000 ids in an `IN`
+  list was a 470 KB line, stored twice and indexed for search. 0.05% of the log
+  lines there were over the new limit, with three quarters of all message text:
+  about 350 MB of 2.8 GB, before the search index. The part left out can't be
+  searched or read back. Logs already stored aren't touched.
+- MCP: `search_logs` and `get_trace_logs` show at most 1,000 characters of a
+  message, and `get_log` at most 16,384 of a message or an attribute, cut from
+  the middle the same way. They returned everything, so one search could come
+  back with megabytes of SQL.
+- Span trees are compressed with a trained dictionary, as transactions'
+  measurements are. They were plain zstd, and on Booko's instance they're the
+  largest thing Splat stores after the measurements that are ageing out, at
+  about 27 GB. On 3,000 trees from days the dictionary hadn't seen, a tree went
+  from about 1,750 bytes to 1,010, which should come to about 11 GB there once
+  the 30-day window has turned over. Encoding takes as long as before, and
+  decoding 17 µs a tree where it took 11. The nightly dictionary run trains the
+  first one, usually the first night after the deploy. Older trees stay as they
+  are and age out; there's no migration and no backfill. 1.32.0 can read the new
+  trees, so rolling back to it is safe. Older versions can't.
+
 ## 1.32.0 — 2026-12-20
 
 Transactions' measurements are compressed, the CSV download on a transaction's

@@ -49,6 +49,62 @@ class Ingest::LogConsumerTest < ActiveSupport::TestCase
     assert_equal ["two"], Logs::Reader.list(limit: 5) { Log.search_text("two") }.map(&:body)
   end
 
+  # Run one job through the consumer and hand back the rows it stored.
+  def consume(format, payload)
+    job = Struct.new(:id, :body).new(1, JSON.generate("project_id" => @project.id, "format" => format, "payload" => payload))
+    outcomes = nil
+    with_stub(@consumer, :finalize, ->(o) { outcomes = o }) { @consumer.send(:process_batch, [job]) }
+    assert_equal [:ok], outcomes.map { it[1] }
+    Logs::Reader.list(limit: 10) { Log.where(project_id: @project.id) }
+  end
+
+  def otlp(body)
+    {"resourceLogs" => [{"resource" => {"attributes" => [{"key" => "service.name", "value" => {"stringValue" => "postgresql"}}]},
+                         "scopeLogs" => [{"logRecords" => [{"timeUnixNano" => (Time.now.to_f * 1e9).to_i.to_s, "severityNumber" => 9,
+                                                            "body" => body}]}]}]}
+  end
+
+  # A slow query logged with 30,000 ids in its IN list (Booko, December 2026).
+  test "a very long message is stored without its middle, in the column and the payload" do
+    trace = "0af7651916cd43dd8448eb211c80319c"
+    sql = %(duration: 1520.608 ms  statement: SELECT "products".* FROM "products" WHERE "products"."gtin" IN (#{Array.new(30_000) { |i| "'#{9_780_000_000_000 + i}'" }.join(", ")}) ) +
+      "/*application='Booko',traceparent='00-#{trace}-b7ad6b7169203331-01'*/"
+
+    log = consume("otlp", otlp("stringValue" => sql)).sole
+
+    assert_operator log.body.length, :<=, Logs::Shorten::MAX_BODY_CHARS
+    assert log.body.start_with?("duration: 1520.608 ms  statement: SELECT"), "keeps the start"
+    assert log.body.end_with?("traceparent='00-#{trace}-b7ad6b7169203331-01'*/"), "keeps the comment at the end"
+    assert_match(/characters left out/, log.body)
+    assert_equal log.body, log.payload.dig("body", "stringValue")
+    assert_equal trace, log.trace_id
+  end
+
+  test "the traceparent is found even in the part of a message that's cut" do
+    trace = "0af7651916cd43dd8448eb211c80319c"
+    body = ("a " * 20_000) + "/*traceparent='00-#{trace}-b7ad6b7169203331-01'*/" + (" b" * 20_000)
+
+    log = consume("otlp", otlp("stringValue" => body)).sole
+
+    assert_no_match(/traceparent/, log.body)
+    assert_equal trace, log.trace_id
+  end
+
+  test "a long Sentry message is cut too, and its attributes are kept" do
+    log = consume("sentry", {"items" => [{"timestamp" => Time.now.to_f, "level" => "info", "body" => "z" * 40_000,
+                                          "attributes" => {"order_status" => {"value" => "backordered", "type" => "string"}}}]}).sole
+
+    assert_operator log.body.length, :<=, Logs::Shorten::MAX_BODY_CHARS
+    assert_equal log.body, log.payload["body"]
+    assert_equal "backordered", log.payload_attributes["order_status"]
+  end
+
+  test "a message at the limit is stored whole" do
+    body = "w" * Logs::Shorten::MAX_BODY_CHARS
+
+    assert_equal body, consume("otlp", otlp("stringValue" => body)).sole.body
+  end
+
   test "harvest_facets records distinct environment/source/service/release from the batch" do
     Facet.where(project_id: @project.id).delete_all
     Facet.reset_throttle!

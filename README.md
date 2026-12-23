@@ -419,7 +419,7 @@ Splat stores everything in SQLite — there is no separate analytics engine to o
 |---|---|---|
 | **primary** | `storage/production.sqlite3` | Application data — projects, settings, releases, OIDC sessions |
 | **issues_events** | `storage/production_issues_events.sqlite3` | Error issues and their raw events |
-| **transactions_spans** | `storage/production_transactions_spans.sqlite3` | APM transactions (zstd-compressed measurements), span trees, and the rolled-up performance aggregates; the measurements' compression dictionaries are kept in it too |
+| **transactions_spans** | `storage/production_transactions_spans.sqlite3` | APM transactions (zstd-compressed measurements), span trees (zstd-compressed too), and the rolled-up performance aggregates; the compression dictionaries for both are kept in it too |
 | **logs** | `storage/log_days/YYYY-MM-DD.sqlite3`, one per day of ingest, and `storage/production_logs_catalog.sqlite3` | Structured logs (zstd-compressed bodies, promoted query columns, FTS index), each day's in its own file; the catalog holds the compression dictionaries they share ([ADR 0005](docs/decisions/0005-logs-day-files.md)) |
 
 (Two further Solid-backed databases — `production_cache.sqlite3` and `production_cable.sqlite3` — hold Solid Cache and Solid Cable data.)
@@ -480,7 +480,7 @@ Splat ingests structured logs alongside errors and transactions, into their own 
 - **Sentry Logs** — envelope item type `log`, sent by the same SDK already pointed at Splat.
 - **OpenTelemetry** — OTLP/HTTP, JSON-encoded, at `POST /v1/logs`. Severity numbers are bucketed onto Sentry's `trace → debug → info → warn → error → fatal` scale so both sources share one level enum.
 
-**Compact storage.** The full record — message plus arbitrary attributes — is compressed into a blob using a trained zstd dictionary (logs are small and repetitive, so a shared dictionary pays off far more than per-row compression). The hot fields used for listing and filtering (timestamp, level, logger, environment, `trace_id`, `span_id`) are promoted to real columns and indexed; everything else is decompressed only when you open a single log.
+**Compact storage.** The full record — message plus arbitrary attributes — is compressed into a blob using a trained zstd dictionary (logs are small and repetitive, so a shared dictionary pays off far more than per-row compression). The hot fields used for listing and filtering (timestamp, level, logger, environment, `trace_id`, `span_id`) are promoted to real columns and indexed; everything else is decompressed only when you open a single log. A message over 16,384 characters is stored without its middle, keeping the start and the end.
 
 **Full-text search.** An FTS5 index covers both the message body and the *flattened* attributes, written with each log and deleted with its day file. The search box accepts free text (each token ANDed) plus a `key:value` shorthand that scopes a value to its attribute — so `status:422` matches a `422` stored under `status`, not some unrelated field. Pasted UUIDs are collapsed to a single token so a hyphenated id matches the way it's indexed.
 
@@ -734,7 +734,7 @@ dbs:
 
 Restore all critical databases from (roughly) the same point in time. The issues/events, transactions/spans, and logs databases reference project IDs in the primary database, so wildly mismatched restore points leave rows pointing at projects that don't exist yet. There's no cross-file transaction to preserve, so second-level alignment is fine — just don't mix a week-old primary with today's events.
 
-The zstd compression dictionaries for event payloads and transactions' measurements are stored in the same database file as the rows they compress, so a restored issues/events or transactions/spans file is readable on its own. Log payloads decode against the dictionaries in the logs catalog, so restore it with the day files.
+The zstd compression dictionaries for event payloads, transactions' measurements and span trees are stored in the same database file as the rows they compress, so a restored issues/events or transactions/spans file is readable on its own. Log payloads decode against the dictionaries in the logs catalog, so restore it with the day files.
 
 ## Model Context Protocol (MCP) Integration
 
@@ -895,7 +895,7 @@ indexed and the hourly rollups don't carry it, so `get_transaction_stats`
 reads raw transactions when it's set and caps its window at 6h.
 
 **Logs:**
-- `search_logs` - Search structured logs by level, logger, trace, environment, or message text
+- `search_logs` - Search structured logs by level, logger, trace, environment, or message text. A message over 1,000 characters is shown without its middle
 - `get_log` - Get a single log record by `log_id`, including decompressed attributes
 - `get_trace_logs` - Get all logs sharing a `trace_id`, oldest first — ties logs to a transaction/trace
 

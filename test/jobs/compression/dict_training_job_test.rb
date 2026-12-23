@@ -264,6 +264,37 @@ class Compression::DictTrainingJobTest < ActiveSupport::TestCase
     end
   end
 
+  # ---- Span trees ----
+
+  test "trains and promotes a first dictionary for span trees, beside the transactions one" do
+    Compression::DictStore.reset!
+    other = Compression::TransactionsSpansDict.create!(segment: "transactions", version: 1, dict: "x" * 100,
+      trained_at: Time.current, active: true)
+    tree = ->(i) {
+      {"trace_id" => SecureRandom.hex(16), "spans" => Array.new(8) { |s|
+        {"span_id" => SecureRandom.hex(8), "op" => "db.sql.active_record", "sequence" => s,
+         "description" => %(SELECT "things".* FROM "things" WHERE "things"."id" = ? LIMIT ?), "tags" => {}, "data" => {"n" => i}}
+      }}
+    }
+    write = ->(i) {
+      SpanTree.create_from_tree!(project_id: @project.id, transaction_id: "st-#{i}", timestamp: Time.current,
+        tree: tree.call(i), span_count: 8, spans_truncated: false)
+    }
+    150.times(&write)
+
+    result = Compression::DictTrainingJob.new.perform("span_trees")
+
+    assert_equal 1, result[:promoted_version]
+    dict = Compression::TransactionsSpansDict.find_by(segment: "span_trees", active: true)
+    assert_predicate other.reload, :active?, "promoting one segment leaves the other's dictionary active"
+
+    after = write.call(150)
+    assert_equal dict.id, after.dict_id
+    assert_equal 8, SpanTree.find(after.id).tree["spans"].size
+  ensure
+    Compression::DictStore.reset!
+  end
+
   test "transactions have no platform segments" do
     error = assert_raises(ArgumentError) do
       Compression::DictTrainingJob.new.send(:segment_qualifier, "transactions", "transactions:platform:ruby")

@@ -1116,6 +1116,28 @@ module Mcp
       assert_match "Attributes", tool_text
     end
 
+    # Postgres logs a slow query with its whole statement: 470 KB for one with
+    # 30,000 ids in it, which came back in full from both tools.
+    test "log tools shorten a very long message and keep both ends" do
+      id = SecureRandom.uuid_v7
+      body = "duration: 1520 ms  statement: SELECT longquery #{"'9780520235755', " * 30_000} /*application='Booko'*/"
+      Log.create!(project_id: projects(:one).id, log_id: id, timestamp: Time.current, level: :info, source: "otlp",
+        body: body, trace_id: "long-trace", payload: {"attributes" => {"statement" => "s" * 100_000}})
+
+      {"search_logs" => {"query" => "longquery"}, "get_trace_logs" => {"trace_id" => "long-trace"}}.each do |tool, args|
+        call_tool(tool, args)
+        assert_response :success
+        assert_match(/statement: SELECT longquery.*characters left out.*application='Booko'/, tool_text, tool)
+        assert_operator tool_text.length, :<, SplatMcpTools::LOG_LINE_CHARS + 500, tool
+      end
+
+      call_tool("get_log", {"log_id" => id})
+      assert_response :success
+      assert_match(/statement: SELECT longquery.*characters left out.*application='Booko'/, tool_text)
+      assert_operator tool_text.length, :>, SplatMcpTools::LOG_LINE_CHARS + 500
+      assert_operator tool_text.length, :<, 2 * Logs::Shorten::MAX_BODY_CHARS + 1_000
+    end
+
     test "get_trace_logs collects logs for a trace" do
       project = projects(:one)
       2.times do |i|
