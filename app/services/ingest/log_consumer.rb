@@ -33,7 +33,7 @@ module Ingest
         end
 
         records = parse(args["format"], args["payload"])
-        rows = records.map { |rec| build_row(project, rec) }
+        rows = records.map { |rec| build_row(project, shorten_body(rec)) }
         Logs::Writer.insert!(rows) if rows.any?
         harvest_facets(project, rows)
         [job, :ok]
@@ -64,6 +64,17 @@ module Ingest
       when "otlp" then Logs::OtlpLogParser.parse(payload)
       else Logs::SentryLogParser.parse(payload)
       end
+    end
+
+    # Cap the message, in the body column and in the payload's copy of it. After
+    # parsing, because the parser looks for a traceparent through all of it.
+    def shorten_body(rec)
+      max = Logs::Shorten::MAX_BODY_CHARS
+      return rec if rec[:body].length <= max
+
+      payload = rec[:payload]
+      rec.merge(body: Logs::Shorten.middle(rec[:body], max),
+        payload: payload.merge("body" => Logs::Shorten.strings(payload["body"], max)))
     end
 
     def build_row(project, rec)

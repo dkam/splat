@@ -15,6 +15,14 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
 ### Changed
 
+- A log message is stored up to 16,384 characters. A longer one loses its middle,
+  with a note of how much, and keeps its start and its end, where a SQL
+  statement has the comment naming what ran it. Postgres logs a slow query with
+  the whole statement, and on Booko's instance one with 30,000 ids in an `IN`
+  list was a 470 KB line, stored twice and indexed for search. 0.05% of the log
+  lines there were over the new limit, with three quarters of all message text:
+  about 350 MB of 2.8 GB, before the search index. The part left out can't be
+  searched or read back. Logs already stored aren't touched.
 - Span trees are compressed with a trained dictionary, as transactions'
   measurements are. They were plain zstd, and on Booko's instance they're the
   largest thing Splat stores after the measurements that are ageing out, at
