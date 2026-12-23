@@ -480,7 +480,7 @@ Splat ingests structured logs alongside errors and transactions, into their own 
 - **Sentry Logs** — envelope item type `log`, sent by the same SDK already pointed at Splat.
 - **OpenTelemetry** — OTLP/HTTP, JSON-encoded, at `POST /v1/logs`. Severity numbers are bucketed onto Sentry's `trace → debug → info → warn → error → fatal` scale so both sources share one level enum.
 
-**Compact storage.** The full record — message plus arbitrary attributes — is compressed into a blob using a trained zstd dictionary (logs are small and repetitive, so a shared dictionary pays off far more than per-row compression). The hot fields used for listing and filtering (timestamp, level, logger, environment, `trace_id`, `span_id`) are promoted to real columns and indexed; everything else is decompressed only when you open a single log.
+**Compact storage.** The full record — message plus arbitrary attributes — is compressed into a blob using a trained zstd dictionary (logs are small and repetitive, so a shared dictionary pays off far more than per-row compression). The hot fields used for listing and filtering (timestamp, level, logger, environment, `trace_id`, `span_id`) are promoted to real columns and indexed; everything else is decompressed only when you open a single log. A message over 16,384 characters is stored without its middle, keeping the start and the end.
 
 **Full-text search.** An FTS5 index covers both the message body and the *flattened* attributes, written with each log and deleted with its day file. The search box accepts free text (each token ANDed) plus a `key:value` shorthand that scopes a value to its attribute — so `status:422` matches a `422` stored under `status`, not some unrelated field. Pasted UUIDs are collapsed to a single token so a hyphenated id matches the way it's indexed.
 
@@ -895,7 +895,7 @@ indexed and the hourly rollups don't carry it, so `get_transaction_stats`
 reads raw transactions when it's set and caps its window at 6h.
 
 **Logs:**
-- `search_logs` - Search structured logs by level, logger, trace, environment, or message text
+- `search_logs` - Search structured logs by level, logger, trace, environment, or message text. A message over 1,000 characters is shown without its middle
 - `get_log` - Get a single log record by `log_id`, including decompressed attributes
 - `get_trace_logs` - Get all logs sharing a `trace_id`, oldest first — ties logs to a transaction/trace
 

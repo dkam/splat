@@ -39,6 +39,12 @@ class SplatMcpTools
   # window that predates retention entirely. Same tool-error treatment.
   class WindowError < StandardError; end
 
+  # Longest message in a list of logs, in characters. A list is up to 500 lines
+  # and Postgres writes whole statements into its log, so a few slow queries
+  # could fill the caller's context. get_log shows up to
+  # Logs::Shorten::MAX_BODY_CHARS, all that ingest stores.
+  LOG_LINE_CHARS = 1_000
+
   # Returns nil only when the caller omitted `project` entirely (meaning:
   # don't filter), otherwise the id. A present-but-blank value is an error,
   # not "every project" — an agent that built the argument from a lookup that
@@ -1222,7 +1228,7 @@ class SplatMcpTools
     result = "## #{title}\n\nShowing #{logs.size} log(s):\n\n"
     logs.each do |log|
       result += "- **#{log.level.to_s.upcase}** #{log.timestamp.utc.strftime("%Y-%m-%d %H:%M:%S")} "
-      result += "[#{project_names[log.project_id] || log.project_id}] #{log.body}\n"
+      result += "[#{project_names[log.project_id] || log.project_id}] #{Logs::Shorten.middle(log.body, LOG_LINE_CHARS)}\n"
       meta = []
       meta << "logger=#{log.logger_name}" if log.logger_name.present?
       meta << "env=#{log.environment}" if log.environment.present?
@@ -1243,7 +1249,10 @@ class SplatMcpTools
     result = "## Log #{log.log_id}\n\n"
     result += "- **Level:** #{log.level}\n"
     result += "- **Time:** #{log.timestamp.utc.iso8601}\n"
-    result += "- **Body:** #{log.body}\n"
+    # Shortened for the lines stored before ingest did it, and for attributes,
+    # which ingest leaves whole.
+    max = Logs::Shorten::MAX_BODY_CHARS
+    result += "- **Body:** #{Logs::Shorten.middle(log.body, max)}\n"
     result += "- **Logger:** #{log.logger_name}\n" if log.logger_name.present?
     result += "- **Environment:** #{log.environment}\n" if log.environment.present?
     result += "- **Release:** #{log.release}\n" if log.release.present?
@@ -1257,7 +1266,7 @@ class SplatMcpTools
       result += "\n### Attributes\n\n"
       attrs.each do |k, v|
         val = (v.is_a?(Hash) && v.key?("value")) ? v["value"] : v
-        result += "- **#{k}:** #{val}\n"
+        result += "- **#{k}:** #{Logs::Shorten.middle(val.to_s, max)}\n"
       end
     end
     result

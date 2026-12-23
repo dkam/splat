@@ -23,6 +23,10 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
   lines there were over the new limit, with three quarters of all message text:
   about 350 MB of 2.8 GB, before the search index. The part left out can't be
   searched or read back. Logs already stored aren't touched.
+- MCP: `search_logs` and `get_trace_logs` show at most 1,000 characters of a
+  message, and `get_log` at most 16,384 of a message or an attribute, cut from
+  the middle the same way. They returned everything, so one search could come
+  back with megabytes of SQL.
 - Span trees are compressed with a trained dictionary, as transactions'
   measurements are. They were plain zstd, and on Booko's instance they're the
   largest thing Splat stores after the measurements that are ageing out, at
