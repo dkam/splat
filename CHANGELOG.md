@@ -11,7 +11,13 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
-## Unreleased
+## 1.33.0 — 2026-12-23
+
+Span trees are compressed with a trained dictionary, and a very long log message
+is stored without its middle. No migration and no new variables.
+
+Upgrading: nothing to pause this time. If retention is running, let it finish
+first, since restarting the worker stops it.
 
 ### Changed
 
@@ -37,6 +43,13 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
   first one, usually the first night after the deploy. Older trees stay as they
   are and age out; there's no migration and no backfill. 1.32.0 can read the new
   trees, so rolling back to it is safe. Older versions can't.
+- Every gem is on its latest release, save marcel (Active Storage holds it at
+  1.x) and rubocop with rubocop-performance (standard pins them). sqlite3 2.11.0
+  brings SQLite 3.55.0, and the tuber gem is 0.24.0: a reply from tuber that
+  can't be read is now an error, so the job is sent again or spooled, where it
+  was taken for success. Two advisories go with the old versions: bootsnap's
+  GHSA-g89x-j74c-fw84, and GHSA-fmhr-2h97-2qjq in rubyzip, which only the system
+  tests use.
 
 ## 1.32.0 — 2026-12-20
 
