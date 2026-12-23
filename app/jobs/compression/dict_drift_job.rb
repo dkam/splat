@@ -6,9 +6,9 @@ module Compression
   #
   # A segment is known if it has a dictionary, or if it's a table in the
   # training registry. Events and logs are seeded with a v1 dictionary, so they
-  # are known either way; transactions have no seed (a dictionary holds the
-  # text it was trained on, and that's one instance's SQL), so the registry is
-  # what gets their first one trained.
+  # are known either way; transactions and span trees have no seed (a dictionary
+  # holds the text it was trained on, and that's one instance's SQL), so the
+  # registry is what gets their first ones trained.
   class DictDriftJob
     def perform
       segments = (Compression::DictTrainingJob::REGISTRY.keys +

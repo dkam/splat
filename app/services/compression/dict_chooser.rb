@@ -9,8 +9,7 @@ module Compression
   #   4. plain zstd (returns nil)
   #
   # `db` is the table's home DB — :issues_events for events, :logs for logs,
-  # :transactions_spans for transactions' measurements. Span trees don't come
-  # through here: they write plain zstd (see SpanTree).
+  # :transactions_spans for transactions' measurements and span trees.
   class DictChooser
     class << self
       def choose(db:, table:, project_id: nil, platform: nil)

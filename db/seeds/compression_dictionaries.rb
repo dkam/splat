@@ -8,10 +8,10 @@
 #            of boilerplate ("Started GET", "Completed 200 OK in …"), so even a
 #            generic dict turns ~200B lines into ~60B blobs (~3.5x measured).
 #
-# Transactions' measurements are compressed but not seeded: a dictionary holds
-# the text it was trained on, and theirs would be one instance's SQL. Rows are
-# plain zstd until DictDriftJob trains the instance its own. Span trees are
-# plain zstd.
+# Transactions' measurements and span trees are compressed but not seeded: a
+# dictionary holds the text it was trained on, and theirs would be one
+# instance's SQL. Rows are plain zstd until DictDriftJob trains the instance its
+# own.
 #
 # Each dict lives in the same DB as the data it compresses, so the spec names a
 # model scoped to that DB (a thin AR subclass on `compression_dictionaries`).

@@ -36,9 +36,8 @@ class StorageStats
   COMPRESSED = [
     ["Events", "IssuesEventsRecord", :issues_events, "events"],
     ["Logs", "LogsRecord", :logs, "logs"],
-    # Spans: one plain-zstd blob per transaction (span_trees). dict_id is nil
-    # (no trained dict yet), so Compression::Codec falls back to plain zstd —
-    # same code path, no DictStore needed for this DB.
+    # Spans: one blob per transaction (span_trees), with a dictionary once one
+    # is trained.
     ["Spans", "TransactionsSpansRecord", :transactions_spans, "span_trees"],
     # Transactions: the measurements JSON, with a dictionary once one is
     # trained. Rows from before it was compressed have no blob; the sample's

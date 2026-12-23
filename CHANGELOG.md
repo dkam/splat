@@ -11,6 +11,21 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## Unreleased
+
+### Changed
+
+- Span trees are compressed with a trained dictionary, as transactions'
+  measurements are. They were plain zstd, and on Booko's instance they're the
+  largest thing Splat stores after the measurements that are ageing out, at
+  about 27 GB. On 3,000 trees from days the dictionary hadn't seen, a tree went
+  from about 1,750 bytes to 1,010, which should come to about 11 GB there once
+  the 30-day window has turned over. Encoding takes as long as before, and
+  decoding 17 µs a tree where it took 11. The nightly dictionary run trains the
+  first one, usually the first night after the deploy. Older trees stay as they
+  are and age out; there's no migration and no backfill. 1.32.0 can read the new
+  trees, so rolling back to it is safe. Older versions can't.
+
 ## 1.32.0 — 2026-12-20
 
 Transactions' measurements are compressed, the CSV download on a transaction's
