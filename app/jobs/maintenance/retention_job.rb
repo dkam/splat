@@ -178,7 +178,7 @@ module Maintenance
     def retire_events(cutoff)
       scope = Event.where("timestamp < ?", cutoff)
       affected_issue_ids = scope.distinct.pluck(:issue_id).compact
-      deleted = batched_delete_all(scope)
+      deleted = delete_oldest_first(scope)
       recount_issues(affected_issue_ids)
       deleted
     end
@@ -191,31 +191,21 @@ module Maintenance
     # fully aged out (~30 days); after that, drop the Span branches here, the
     # `spans` table, and the from_record fallback in Span.for_transaction.
     def retire_transactions_and_spans(transactions_cutoff:, spans_cutoff:)
-      spans_deleted = step("spans") { batched_delete_all(Span.where("timestamp < ?", spans_cutoff)) }
-      span_trees_deleted = step("span_trees") { batched_delete_all(SpanTree.where("timestamp < ?", spans_cutoff)) }
+      spans_deleted = step("spans") { delete_oldest_first(Span.where("timestamp < ?", spans_cutoff)) }
+      span_trees_deleted = step("span_trees") { delete_oldest_first(SpanTree.where("timestamp < ?", spans_cutoff)) }
 
-      txn_scope = Transaction.where("timestamp < ?", transactions_cutoff)
-      # Drop any remaining spans/span_trees linked to retiring transactions,
-      # regardless of span cutoff. Stream (project_id, transaction_id) pairs in
-      # batches — avoids materialising every retiring UUID at once, and keeps the
-      # delete scoped to the project (transaction_id is not globally unique).
-      step("spans of aged transactions") do
-        linked = 0
-        txn_scope.in_batches(of: BATCH_SIZE) do |batch|
+      # Any spans/span_trees still linked to a retiring transaction go with it,
+      # regardless of span cutoff, just before their batch of transactions does.
+      # Scoped to the project (transaction_id is not globally unique).
+      txn_deleted = step("transactions") do
+        delete_oldest_first(Transaction.where("timestamp < ?", transactions_cutoff)) do |batch|
           batch.pluck(:project_id, :transaction_id).group_by(&:first).each do |project_id, pairs|
-            ids = pairs.map(&:last)
-            spans = Span.where(project_id: project_id, transaction_id: ids).delete_all
-            span_trees = SpanTree.where(project_id: project_id, transaction_id: ids).delete_all
-            spans_deleted += spans
-            span_trees_deleted += span_trees
-            linked += spans + span_trees
+            linked = {project_id: project_id, transaction_id: pairs.map(&:last)}
+            spans_deleted += Span.where(linked).delete_all
+            span_trees_deleted += SpanTree.where(linked).delete_all
           end
-          progress(linked)
-          sleep SLEEP_BETWEEN_BATCHES
         end
-        linked
       end
-      txn_deleted = step("transactions") { batched_delete_all(txn_scope) }
       [txn_deleted, spans_deleted, span_trees_deleted]
     end
 
@@ -332,6 +322,33 @@ module Maintenance
       conn.select_value("PRAGMA freelist_count").to_i
     end
 
+    # For the big tables, whose scope is a cutoff on their indexed timestamp.
+    # Yields each batch before deleting it.
+    #
+    # Not in_batches: it pages in id order, so SQLite walks the table by id and
+    # tests each row's timestamp. That's quick while there are aged rows to
+    # find, but the last batch comes up short, and SQLite reads the rest of the
+    # table to know it. On Booko's instance that was 7,500 of a night's 8,800
+    # seconds, in three statements, each freezing the process while it ran.
+    # In timestamp order the index has the aged rows first and ends at the
+    # cutoff, and since each batch is deleted the next one starts at the front.
+    def delete_oldest_first(scope)
+      total = 0
+      loop do
+        ids = scope.order(:timestamp).limit(BATCH_SIZE).ids
+        break if ids.empty?
+
+        batch = scope.klass.where(id: ids)
+        yield batch if block_given?
+        total += batch.delete_all
+        progress(total)
+        sleep SLEEP_BETWEEN_BATCHES
+      end
+      total
+    end
+
+    # For the small tables, and the rollups, whose hour_bucket has no index of
+    # its own: one walk by id beats a scan and a sort for every batch.
     def batched_delete_all(scope)
       total = 0
       scope.in_batches(of: BATCH_SIZE) do |batch|

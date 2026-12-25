@@ -155,6 +155,31 @@ window.
 `USE TEMP B-TREE FOR ORDER BY`, and for an index whose parenthesised terms omit
 the range you thought was doing the work.
 
+## `ORDER BY id LIMIT n` on a timestamp filter reads the rest of the table on its last batch
+
+Rails' `in_batches` pages by primary key: `WHERE timestamp < ? AND id > ? ORDER
+BY id LIMIT 500`. SQLite takes the order from the rowid and tests each row's
+timestamp as it goes, so the index on `timestamp` isn't used. When old rows have
+low ids that's quick, batch after batch, until the one that finds fewer than 500.
+Nothing says the next row won't match, so it reads to the end of the table.
+
+```
+WHERE timestamp < ? AND id > ? ORDER BY id LIMIT 500
+  → SEARCH transactions USING INTEGER PRIMARY KEY (rowid>?)
+WHERE timestamp < ? ORDER BY timestamp LIMIT 500
+  → SEARCH transactions USING COVERING INDEX index_transactions_on_timestamp (timestamp<?)
+```
+
+Note that the bad plan says `SEARCH`: it is a seek, to the start of a walk.
+
+Measured on Booko's instance, 2026-12-25 (15.4M transactions, 114 GB file): the
+last batch took 3,206 s, and 3,252 s in a second pass. By timestamp, the same
+lookup takes 0.002 s, with rows to find or without. To delete, take the oldest
+batch by timestamp, delete it and ask again, with no cursor to keep.
+
+**Check:** `EXPLAIN QUERY PLAN` on the SQL in the log, not on the scope: it's
+`in_batches` that adds the `ORDER BY`.
+
 ## `dbstat` costs a full read of the database file
 
 `SELECT SUM(pgsize) FROM dbstat` is the only way to get true per-table byte
