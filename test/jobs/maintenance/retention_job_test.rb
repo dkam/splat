@@ -49,8 +49,8 @@ class Maintenance::RetentionJobTest < ActiveSupport::TestCase
     lines = logged_pass
 
     rows = lines.filter_map { |_, a| [a[:step], a[:rows]] if a.key?(:rows) }.to_h
-    assert_equal ["events", "spans", "span_trees", "spans of aged transactions", "transactions", "logs",
-      "histograms", "hourly_stats", "facets", "issue_facets", "check_ins"], rows.keys
+    assert_equal ["events", "spans", "span_trees", "transactions", "logs", "histograms",
+      "hourly_stats", "facets", "issue_facets", "check_ins"], rows.keys
     assert_equal({"span_trees" => 1, "transactions" => 1, "events" => 0}, rows.slice("span_trees", "transactions", "events"))
     assert_match(/done in .* transactions:1, spans:0, span_trees:1/, lines.last[0])
   end
@@ -131,6 +131,64 @@ class Maintenance::RetentionJobTest < ActiveSupport::TestCase
 
     refute Transaction.exists?(txn.id)
     refute SpanTree.exists?(blob.id), "blob cascade-deleted with its transaction"
+  end
+
+  # A batch smaller than the limit can only be known to be the last one by
+  # looking at every row that might have matched. In id order that's the rest of
+  # the table: 52 minutes a time on Booko's instance, for two statements a night.
+  test "aged rows are found through the timestamp index, not by walking the ids" do
+    Setting.instance.update!(spans_data_retention_days: 30, transactions_data_retention_days: 90)
+    Transaction.create!(project: @project, transaction_id: "aged-txn", transaction_name: "GET /x",
+      timestamp: 200.days.ago, duration: 100)
+    create_span_tree(transaction_id: "aged-txn", timestamp: 200.days.ago)
+
+    lookups = Hash.new { |h, k| h[k] = [] }
+    record = lambda do |*, payload|
+      table = payload[:sql][/\ASELECT .* FROM "(events|spans|span_trees|transactions)" WHERE \(timestamp < .* LIMIT /, 1]
+      lookups[table] << [payload[:sql], payload[:binds]] if table
+    end
+    ActiveSupport::Notifications.subscribed(record, "sql.active_record") { Maintenance::RetentionJob.new.perform }
+
+    assert_equal %w[events span_trees spans transactions], lookups.keys.sort
+    lookups.each do |table, queries|
+      conn = ((table == "events") ? IssuesEventsRecord : TransactionsSpansRecord).connection
+      queries.each do |sql, binds|
+        plan = conn.exec_query("EXPLAIN QUERY PLAN #{sql}", "EXPLAIN", binds).rows.map(&:last).join("; ")
+        assert_match(/\ASEARCH #{table} USING (COVERING )?INDEX index_#{table}_on_timestamp \(timestamp<\?\)\z/, plan, sql)
+      end
+    end
+  end
+
+  test "a pass deletes every aged row when there are more than one batch holds" do
+    # Ids run against the timestamps, so oldest first isn't lowest id first.
+    aged = (0..4).map do |i|
+      Transaction.create!(project: @project, transaction_id: "aged-#{i}", transaction_name: "GET /x",
+        timestamp: (200 + i).days.ago, duration: 100)
+    end
+    aged.each { |txn| create_span_tree(transaction_id: txn.transaction_id, timestamp: 1.day.ago) }
+    recent = Transaction.create!(project: @project, transaction_id: "recent", transaction_name: "GET /x",
+      timestamp: 1.day.ago, duration: 100)
+    kept = create_span_tree(transaction_id: "recent", timestamp: 1.day.ago)
+
+    result = stub_const(Maintenance::RetentionJob, :BATCH_SIZE, 2) { Maintenance::RetentionJob.new.perform }
+
+    assert_equal [recent.id], Transaction.where(project_id: @project.id).ids
+    assert_equal [kept.id], SpanTree.where(project_id: @project.id).ids
+    assert_equal [5, 5], result.values_at(:transactions_deleted, :span_trees_deleted)
+  end
+
+  # transaction_id is only unique within a project.
+  test "a span tree of another project with the same transaction id is kept" do
+    other = Project.create!(name: "Other", slug: "other", public_key: "other-key")
+    Transaction.create!(project: @project, transaction_id: "shared", transaction_name: "GET /x",
+      timestamp: 200.days.ago, duration: 100)
+    create_span_tree(transaction_id: "shared", timestamp: 1.day.ago)
+    theirs = SpanTree.create_from_tree!(project_id: other.id, transaction_id: "shared", timestamp: 1.day.ago,
+      tree: {"trace_id" => "t", "spans" => []}, span_count: 0, spans_truncated: false)
+
+    Maintenance::RetentionJob.new.perform
+
+    assert_equal [theirs.id], SpanTree.where(transaction_id: "shared").ids
   end
 
   # --- incremental_vacuum (Booko report, 2026-09-12) --------------------------

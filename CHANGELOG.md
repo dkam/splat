@@ -11,6 +11,19 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## Unreleased
+
+### Changed
+
+- The nightly retention run finds old rows by timestamp. It looked for them in id
+  order, so the last batch for each table read the rest of the table to learn
+  there were no more. On Booko's instance three such reads were 7,500 of a run's
+  8,800 seconds, so a run there should drop from about 2.4 hours to 20–30
+  minutes. The maintenance worker did nothing else during each one, and the job's
+  heartbeat stopped for up to 52 minutes.
+- Its log has no "spans of aged transactions" line any more. Those rows are
+  deleted with each batch of transactions, and still count in the totals.
+
 ## 1.33.0 — 2026-12-23
 
 Span trees are compressed with a trained dictionary, and a very long log message
