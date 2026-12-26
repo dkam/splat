@@ -11,6 +11,16 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## Unreleased
+
+### Changed
+
+- Ruby 4.1.0. Docker Hub has no official image for it yet, so Splat's is built on
+  our own, `ghcr.io/dkam/ruby:4.1.0-slim`: the official recipe with 4.1.0's
+  tarball. nokogiri, sqlite3 and prism have no precompiled gems for 4.1 yet and
+  compile during the build, which takes longer. SQLite's version and compile
+  options are the same, and no gem changed version.
+
 ## 1.33.1 — 2026-12-26
 
 The nightly retention run is much shorter on a large instance. No migration and
