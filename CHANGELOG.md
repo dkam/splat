@@ -18,6 +18,13 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 - Asking for `/login` as JSON is a 406, not a 500. So is a project form that's
   shown again because it wasn't valid. Bots looking for exploits set it off.
 
+### Changed
+
+- The image is built on Docker Hub's official `ruby:4.1.0-slim` again, now that
+  there is one. It has the same Ruby, Debian packages and gems as the one of our
+  own that 1.34.0 used, and it's rebuilt when Debian has security fixes, which
+  ours wasn't.
+
 ## 1.34.0 — 2026-12-26
 
 Ruby 4.1.0. No migration and no new variables, and no other change to Splat's

@@ -10,9 +10,7 @@
 
 # Make sure RUBY_VERSION matches the Ruby version in .ruby-version
 ARG RUBY_VERSION=4.1.0
-# Our own build of the official image, which doesn't exist yet for 4.1.0. See
-# docker/ruby/Dockerfile. Back to docker.io/library/ruby once it does.
-FROM ghcr.io/dkam/ruby:$RUBY_VERSION-slim AS base
+FROM docker.io/library/ruby:$RUBY_VERSION-slim AS base
 
 LABEL org.opencontainers.image.source=https://github.com/dkam/splat
 
