@@ -11,6 +11,13 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
+## Unreleased
+
+### Fixed
+
+- Asking for `/login` as JSON is a 406, not a 500. So is a project form that's
+  shown again because it wasn't valid. Bots looking for exploits set it off.
+
 ## 1.34.0 — 2026-12-26
 
 Ruby 4.1.0. No migration and no new variables, and no other change to Splat's
