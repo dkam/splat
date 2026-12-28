@@ -8,6 +8,15 @@ class ApplicationController < ActionController::Base
   # Changes to the importmap will invalidate the etag for HTML responses
   stale_when_importmap_changes
 
+  # A page we have, asked for in a format we don't have it in, is a 406. Rails
+  # says so itself when an action leaves the rendering to it, but one that calls
+  # render gets this, a 500. A page or partial that isn't there is still our bug.
+  rescue_from ActionView::MissingTemplate do |error|
+    raise if error.partial || !any_templates?(error.path, error.prefixes)
+
+    raise ActionController::UnknownFormat, error.message.lines.first
+  end
+
   before_action :set_current_attributes
 
   helper_method :queue_depth, :authorized_user?, :ingest_health, :tuber_reachable?
