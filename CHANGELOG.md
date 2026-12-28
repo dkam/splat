@@ -24,6 +24,15 @@ Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
   there is one. It has the same Ruby, Debian packages and gems as the one of our
   own that 1.34.0 used, and it's rebuilt when Debian has security fixes, which
   ours wasn't.
+- Every gem is on its latest release, save marcel (Active Storage holds it at
+  1.x) and rubocop with rubocop-performance (standard pins them). puma 8.2.1
+  stops a client that sends its request in tiny chunks from holding up everyone
+  else (GHSA-g9rf-rjhq-wqqj). nokogiri 1.20.0 clears three advisories, none of
+  them in anything Splat's own code does. zstd-ruby 2.1.0 brings zstd 1.6.0,
+  which reads what the last one wrote and the other way round, so rolling back
+  is safe.
+- nokogiri and sqlite3 have precompiled gems for Ruby 4.1 now, so the build no
+  longer compiles them. SQLite is still 3.55.0, with the same compile options.
 
 ## 1.34.0 — 2026-12-26
 
