@@ -11,7 +11,13 @@ change stays in its commit message.
 
 Releases before 1.16.0 predate this file — `git log v1.15.7` has them.
 
-## Unreleased
+## 1.34.1 — 2026-12-28
+
+Every gem is up to date, with security fixes in puma and nokogiri, and the image
+is back on the official Ruby. No migration and no new variables.
+
+Upgrading: nothing to pause. If retention is running, let it finish first, since
+restarting the worker stops it.
 
 ### Fixed
 
